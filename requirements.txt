@@ -1,0 +1,7 @@
+paddlepaddle==3.2.2
+paddleocr==3.8.0
+numpy>=1.24,<2.4
+Pillow>=10
+pynput==1.8.2
+pystray==0.19.5
+clipboard==1.0.0
