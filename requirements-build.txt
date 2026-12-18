@@ -1,0 +1,4 @@
+-r requirements.txt
+onnxruntime-openvino==1.24.1
+openvino==2025.4.1
+pyinstaller==6.22.3

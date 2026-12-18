@@ -4,6 +4,20 @@
 
 按 `Alt+S` 框选屏幕区域 → 本地 OCR 识别 → 写入剪贴板；程序常驻系统托盘，支持自定义快捷键、模型精度和模型运行方式切换。
 
+## 下载
+
+Windows 10/11 x64 单文件版（v0.1.0）：
+
+**[ScreenshotOCR.exe](https://github.com/jamesZrc/screenshot-ocr/releases/latest/download/ScreenshotOCR.exe)**
+
+- 已内置 Python 3.12、PaddleOCR / PaddlePaddle、ONNX Runtime（含 OpenVINO 与 CPU provider）及 OpenVINO Runtime，不需要单独安装 Python。
+- 模型权重不打包在 exe 中；首次使用会按需从 PaddleX 模型源下载。离线部署时，把 `official_models/` 放到 exe 同目录。
+- 仍需要 Microsoft Visual C++ 2015-2022 Redistributable (x64)，详见“环境要求”。
+- 单文件 exe 每次启动都会解压运行环境，首次启动或首次下载模型会比较慢。
+- 未做代码签名，Windows SmartScreen 可能提示“未知发布者”；必要时选择“更多信息 → 仍要运行”。
+- 对应版本的 SHA-256 校验值发布在 GitHub Release 说明中。
+- v0.1.0 exe 已在 Win11 的独立目录中验证启动、运行方式切换、OCR、托盘退出，以及空模型缓存下的首次模型下载；详见 [Win11 验证记录](docs/win11-test.md)。
+
 ## 功能
 
 - 全局热键框选截图并识别，结果写入剪贴板；空识别结果不会清空剪贴板
@@ -39,8 +53,13 @@
 │     └─ tray.py                  # 托盘图标与菜单
 ├─ tests/                         # 单元测试
 ├─ docs/screenshots/              # Win11 实机验证截图
+├─ packaging/
+│  ├─ ScreenshotOCR.spec          # PyInstaller 打包配置
+│  └─ icon.ico                    # exe 图标
+├─ build.ps1                      # Windows exe 构建脚本
 ├─ requirements.txt
 ├─ requirements-dev.txt
+├─ requirements-build.txt         # PyInstaller 与可选 ONNX 运行库
 └─ pytest.ini
 ```
 
@@ -58,7 +77,7 @@
 - Python 3.10+；本项目在 Python 3.12.10 上验证
 - Microsoft Visual C++ 2015-2022 Redistributable (x64)。缺少时 PaddlePaddle / PyClipper 会报 `DLL load failed`
 - 首次安装依赖和加载模型需要网络访问 PyPI / Paddle 模型源
-- 如需 ONNX Runtime 运行方式，另装 `onnxruntime-openvino` 或 `onnxruntime`（见下文）
+- 如需 ONNX Runtime 运行方式，另装 `onnxruntime-openvino` / `onnxruntime`；使用 `onnxruntime-openvino` 时 Windows 还需要安装 `openvino` 运行时（见下文）
 
 ## 安装
 
@@ -74,8 +93,8 @@ python -m pip install -r requirements.txt
 基础依赖只安装 Paddle 引擎。要在托盘菜单中实际使用 ONNX Runtime 运行方式，请在同一个虚拟环境中再安装一种：
 
 ```powershell
-# 推荐：同时提供 OpenVINOExecutionProvider 和 CPUExecutionProvider
-.venv\Scripts\python.exe -m pip install onnxruntime-openvino
+# 启用 onnxruntime-openvino：Windows 上还需要单独的 OpenVINO Runtime
+.venv\Scripts\python.exe -m pip install onnxruntime-openvino openvino==2025.4.1
 
 # 或者：只提供默认/CPU 执行方式
 .venv\Scripts\python.exe -m pip install onnxruntime
@@ -83,10 +102,12 @@ python -m pip install -r requirements.txt
 
 说明：
 
-- 两个包都提供名为 `onnxruntime` 的 Python 模块，通常只需选一个安装。本项目在 Win11 上使用 `onnxruntime-openvino==1.24.1` 验证了全部三种 ONNX 运行方式。
+- Windows 上 `onnxruntime-openvino` 包本身只提供 `onnxruntime_providers_openvino.dll`，还需要 `openvino` 包提供 `openvino.dll`。缺少 OpenVINO Runtime 时 provider 会静默退回 CPU，因此应用会在导入 `openvino` 失败时把 `onnxruntime-openvino` 标为不可用（例如“缺少 openvino 运行时”）。
+- 本项目在 Win11 上用 `onnxruntime-openvino==1.24.1` + `openvino==2025.4.1` 验证了 OpenVINO provider 实际激活；只用 `onnxruntime-openvino` 不安装 `openvino` 时，该运行方式会被标记为不可用。
+- 两个 ONNX Runtime 包都提供名为 `onnxruntime` 的 Python 模块，通常只需选一个安装。
 - `onnxruntime-cpu` 是一种运行方式，不是 PyPI 上另一个名为 `onnxruntime-cpu` 的安装包；安装任意提供 `CPUExecutionProvider` 的 ONNX Runtime 包即可。
-- 不安装 ONNX Runtime 时，托盘仍会列出全部运行方式；不可用项会显示“未安装 onnxruntime”并禁用，`auto` 会自动回退到 `paddle`。
-- 安装或卸载 ONNX Runtime 后需要重启应用，菜单中的可用性状态在启动时生成。
+- 不安装 ONNX Runtime 时，托盘仍会列出全部运行方式；不可用项会显示原因并禁用，`auto` 会自动回退到 `paddle`。
+- 安装或卸载 ONNX Runtime / OpenVINO 后需要重启应用，菜单中的可用性状态在启动时生成。
 
 版本说明：
 
@@ -131,7 +152,7 @@ python -m pip install -r requirements.txt
 | 运行方式 | 实际引擎 / Provider | 说明 |
 |---|---|---|
 | `auto` | 按顺序尝试 ONNX Runtime，再回退 Paddle | 顺序：`onnxruntime-openvino` → `onnxruntime` → `onnxruntime-cpu` → `paddle` |
-| `onnxruntime-openvino` | `onnxruntime` + `OpenVINOExecutionProvider`，再以 `CPUExecutionProvider` 兜底 | 需要带 OpenVINO provider 的 ONNX Runtime 包 |
+| `onnxruntime-openvino` | `onnxruntime` + `OpenVINOExecutionProvider`，再以 `CPUExecutionProvider` 兜底 | 需要带 OpenVINO provider 的 ONNX Runtime 包，以及单独的 `openvino` 运行时 |
 | `onnxruntime` | `onnxruntime`，不强制 provider，使用 PaddleX 的默认 provider 策略 | 需要任意 ONNX Runtime 包 |
 | `onnxruntime-cpu` | `onnxruntime` + 仅 `CPUExecutionProvider` | 需要带 `CPUExecutionProvider` 的 ONNX Runtime 包 |
 | `paddle` | PaddleOCR / Paddle 引擎 | 基础依赖即可使用 |
@@ -183,6 +204,27 @@ official_models/
 - `app.log`：运行日志
 - `instance.pid`：单实例 PID 信息
 
+## 构建 Windows exe
+
+PyInstaller 需要在 Windows 上构建，不支持从 Linux 交叉编译 Windows exe。
+
+```powershell
+.venv\Scripts\python.exe -m pip install -r requirements-build.txt
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+- 产物：`dist\ScreenshotOCR.exe`（单文件，体积数百 MB）。
+- `requirements-build.txt` 额外安装 `onnxruntime-openvino`、`openvino` 和 `pyinstaller`，因此发布版 exe 内置全部运行方式。
+- 调试时可加 `-Console` 生成带控制台的版本：
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\build.ps1 -Console
+  ```
+
+- 构建配置在 `packaging/ScreenshotOCR.spec`：会收集 PaddleX 动态加载的模块/配置及 PaddleX 运行时检查所需的包元数据，并收集 OpenVINO 运行时 DLL。
+- 打包不包含模型权重；首次运行会按需下载，离线运行请把模型放到 exe 同目录的 `official_models/`。
+- 单文件版每次启动会先解压到临时目录，启动耗时明显长于源码/分目录版本；这是 PyInstaller onefile 的固有行为。
+
 ## 测试
 
 ```powershell
@@ -195,7 +237,7 @@ python -m pytest
 - 配置默认值、读写、非法值、旧配置字段兼容和单键快捷键拒绝
 - 快捷键解析、显示、安全校验
 - 路径解析（源码运行与 PyInstaller frozen 模式）
-- 模型名称、按运行方式匹配本地模型格式、运行方式可用性
+- 模型名称、按运行方式匹配本地模型格式、运行方式可用性（含 OpenVINO Runtime 检查）
 - 运行方式到引擎/Provider 的映射、自动回退链和历史环境变量
 - OCR 结果解析、模型切换失败时保留旧模型
 - PID 文件读写
@@ -203,9 +245,9 @@ python -m pytest
 
 ## Win11 实机验证
 
-验证环境：Windows 11（KVM 虚拟机）、Python 3.12.10、PaddleOCR 3.8.0、PaddlePaddle 3.2.2、可选 `onnxruntime-openvino==1.24.1`。
+验证环境：Windows 11（KVM 虚拟机）、Python 3.12.10、PaddleOCR 3.8.0、PaddlePaddle 3.2.2、可选 `onnxruntime-openvino==1.24.1` + `openvino==2025.4.1`。
 
-测试结果：`47 passed in 3.32s`；测试记录见 [docs/win11-test.md](docs/win11-test.md)。
+测试结果：`49 passed`；测试记录见 [docs/win11-test.md](docs/win11-test.md)。
 
 ![启动就绪：显示实际运行方式](docs/screenshots/win11-startup.png)
 
