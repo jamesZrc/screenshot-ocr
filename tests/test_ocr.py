@@ -95,9 +95,10 @@ def test_resolve_model_dirs_without_local_models(tmp_path, monkeypatch):
     assert ocr.resolve_model_dirs("small", "paddle") == (None, None)
 
 
-def _runtime_map(monkeypatch, providers, *, paddle=True):
+def _runtime_map(monkeypatch, providers, *, paddle=True, openvino=True):
     monkeypatch.setattr(ocr, "available_onnx_providers", lambda: providers)
     monkeypatch.setattr(ocr, "PaddleOCR", object() if paddle else None)
+    monkeypatch.setattr(ocr, "_openvino_runtime_available", lambda: openvino)
     return {opt["id"]: opt for opt in ocr.runtime_options()}
 
 
@@ -118,6 +119,19 @@ def test_runtime_options_with_openvino(monkeypatch):
     )
 
     assert opts["onnxruntime-openvino"]["available"] is True
+    assert opts["onnxruntime"]["available"] is True
+    assert opts["onnxruntime-cpu"]["available"] is True
+
+
+def test_runtime_options_require_openvino_runtime(monkeypatch):
+    opts = _runtime_map(
+        monkeypatch,
+        ["OpenVINOExecutionProvider", "CPUExecutionProvider"],
+        openvino=False,
+    )
+
+    assert opts["onnxruntime-openvino"]["available"] is False
+    assert "openvino" in opts["onnxruntime-openvino"]["reason"].lower()
     assert opts["onnxruntime"]["available"] is True
     assert opts["onnxruntime-cpu"]["available"] is True
 
@@ -231,6 +245,7 @@ def test_load_engine_auto_prefers_openvino(monkeypatch):
     )
     monkeypatch.setattr(ocr, "PaddleOCR", object())
     monkeypatch.setattr(ocr, "_create_ocr_instance", fake_create)
+    monkeypatch.setattr(ocr, "_openvino_runtime_available", lambda: True)
 
     _, result = ocr._load_engine("small", "auto")
 
@@ -255,6 +270,7 @@ def test_load_engine_explicit_runtime_falls_back_to_paddle(monkeypatch):
     )
     monkeypatch.setattr(ocr, "PaddleOCR", object())
     monkeypatch.setattr(ocr, "_create_ocr_instance", fake_create)
+    monkeypatch.setattr(ocr, "_openvino_runtime_available", lambda: True)
 
     _, result = ocr._load_engine(
         "small", "onnxruntime-openvino", status_cb=messages.append
@@ -316,6 +332,7 @@ def test_create_ocr_instance_maps_runtime_to_engine(monkeypatch, runtime, expect
 
     monkeypatch.setattr(ocr, "PaddleOCR", FakePaddleOCR)
     monkeypatch.setattr(ocr, "resolve_model_dirs", lambda tier, runtime: (None, None))
+    monkeypatch.setattr(ocr, "_openvino_runtime_available", lambda: True)
     monkeypatch.setenv("OCR_OV_DEVICE", "CPU")
 
     ocr._create_ocr_instance("small", runtime)
@@ -334,3 +351,12 @@ def test_create_ocr_instance_paddle_missing_raises(monkeypatch):
 
     with pytest.raises(RuntimeError, match="PaddleOCR 不可用"):
         ocr._create_ocr_instance("small", "paddle")
+
+
+def test_create_ocr_instance_openvino_runtime_missing_raises(monkeypatch):
+    monkeypatch.setattr(ocr, "PaddleOCR", object())
+    monkeypatch.setattr(ocr, "resolve_model_dirs", lambda tier, runtime: (None, None))
+    monkeypatch.setattr(ocr, "_openvino_runtime_available", lambda: False)
+
+    with pytest.raises(RuntimeError, match="OpenVINO 运行时"):
+        ocr._create_ocr_instance("small", "onnxruntime-openvino")

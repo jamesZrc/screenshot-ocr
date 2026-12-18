@@ -6,6 +6,6 @@ pynput==1.8.2
 pystray==0.19.5
 clipboard==1.0.0
 
-# 可选：启用 ONNX Runtime 模型运行方式（按需二选一安装，本项目不默认安装）
-#   onnxruntime-openvino   # 提供 OpenVINOExecutionProvider + CPUExecutionProvider
+# 可选：启用 ONNX Runtime 模型运行方式（按需安装，本项目不默认安装）
+#   onnxruntime-openvino + openvino==2025.4.1   # OpenVINO + CPU provider
 #   onnxruntime            # 提供默认/CPU ExecutionProvider

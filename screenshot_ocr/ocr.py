@@ -91,6 +91,21 @@ def _paddle_available() -> bool:
     return PaddleOCR is not None
 
 
+def _openvino_runtime_available() -> bool:
+    """检查并导入 OpenVINO Runtime。
+
+    Windows 上 onnxruntime-openvino 只提供 ONNX Runtime provider DLL，
+    还需要单独的 openvino 包提供 openvino.dll。导入 openvino 也会让
+    OpenVINO 运行时目录进入 DLL 搜索路径；不导入时 provider 会静默
+    回退到 CPUExecutionProvider。
+    """
+    try:
+        import openvino  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
 def _runtime_availability(runtime: str, providers: list[str], paddle_ok: bool) -> tuple[bool, str]:
     if runtime == "auto":
         if providers or paddle_ok:
@@ -98,11 +113,13 @@ def _runtime_availability(runtime: str, providers: list[str], paddle_ok: bool) -
         return False, "没有可用的 OCR 引擎"
 
     if runtime == "onnxruntime-openvino":
-        if "OpenVINOExecutionProvider" in providers:
-            return True, ""
-        if not providers:
-            return False, "未安装 onnxruntime"
-        return False, "缺少 OpenVINOExecutionProvider"
+        if "OpenVINOExecutionProvider" not in providers:
+            if not providers:
+                return False, "未安装 onnxruntime"
+            return False, "缺少 OpenVINOExecutionProvider"
+        if not _openvino_runtime_available():
+            return False, "缺少 openvino 运行时"
+        return True, ""
 
     if runtime == "onnxruntime":
         if providers:
@@ -167,6 +184,11 @@ def _create_ocr_instance(tier: str, runtime: str, status_cb: StatusCallback = No
         detail = f"（{_PADDLE_IMPORT_ERROR}）" if _PADDLE_IMPORT_ERROR else ""
         raise RuntimeError(
             "PaddleOCR 不可用，请先执行: pip install paddlepaddle paddleocr" + detail
+        )
+
+    if runtime == "onnxruntime-openvino" and not _openvino_runtime_available():
+        raise RuntimeError(
+            "缺少 OpenVINO 运行时，请先安装 openvino（Windows 需与 onnxruntime-openvino 配合）。"
         )
 
     det_name, rec_name = model_names_by_tier(tier)
