@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from pynput import keyboard
 
 _DISPLAY_MAP = {
@@ -13,6 +15,9 @@ _DISPLAY_MAP = {
     "<enter>": "Enter",
     "<tab>": "Tab",
 }
+
+_MOD_TOKENS = frozenset({"<ctrl>", "<alt>", "<shift>", "<cmd>"})
+_FKEY_RE = re.compile(r"^<f(?:[1-9]|1[0-2])>$")
 
 
 def format_hotkey_display(spec: str) -> str:
@@ -83,8 +88,28 @@ def build_hotkey_spec(mods: set[str], main_token: str) -> str:
 
 
 def is_valid_hotkey(spec: str) -> bool:
+    """只检查 pynput 能否解析，不限制修饰键。"""
     try:
         keyboard.HotKey.parse(spec)
         return True
     except Exception:
         return False
+
+
+def is_safe_hotkey(spec: str) -> bool:
+    """检查是否是安全的全局快捷键。
+
+    录制界面要求普通按键必须带修饰键，或单独使用 F1~F12。
+    配置加载使用同一规则，避免手工写入单键后导致打字误触发。
+    """
+    if not spec or not is_valid_hotkey(spec):
+        return False
+
+    tokens = [p for p in spec.split("+") if p]
+    modifiers = [t for t in tokens if t in _MOD_TOKENS]
+    mains = [t for t in tokens if t not in _MOD_TOKENS]
+    if len(mains) != 1:
+        return False
+    if modifiers:
+        return True
+    return bool(_FKEY_RE.match(mains[0].lower()))

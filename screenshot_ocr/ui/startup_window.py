@@ -7,13 +7,13 @@ from tkinter import messagebox, ttk
 
 
 class StartupWindow:
-    def __init__(self, master, on_close):
+    def __init__(self, master, on_close, scale: float = 1.0):
         self.win = tk.Toplevel(master)
         self.win.title("截图文字识别 - 启动中")
         self.win.resizable(False, False)
         self.win.attributes("-topmost", True)
 
-        w, h = 460, 190
+        w, h = int(470 * scale), int(195 * scale)
         sw = self.win.winfo_screenwidth()
         sh = self.win.winfo_screenheight()
         x = (sw - w) // 2
@@ -33,17 +33,21 @@ class StartupWindow:
         ttk.Label(
             frame,
             textvariable=self.status_var,
-            wraplength=410,
+            wraplength=int(420 * scale),
             justify="left",
         ).pack(anchor="w", pady=(10, 8))
 
-        self.progress = ttk.Progressbar(frame, mode="indeterminate", length=410)
+        self.progress = ttk.Progressbar(
+            frame,
+            mode="indeterminate",
+            length=int(420 * scale),
+        )
         self.progress.pack(anchor="w", pady=(0, 10))
         self.progress.start(12)
 
         ttk.Label(
             frame,
-            text="启动后常驻右下角托盘：Alt+S 截图 / Alt+Q 退出 / 右键托盘可设置",
+            text="支持多显示器：鼠标在哪块屏，遮罩就出现在哪块屏",
             foreground="#777777",
         ).pack(anchor="w")
 

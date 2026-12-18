@@ -14,6 +14,11 @@ os.environ.setdefault("PADDLE_PDX_MODEL_SOURCE", "bos")
 os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
+# DPI 感知必须在创建 Tk / 任何窗口之前设置
+from screenshot_ocr.screen import enable_dpi_awareness
+
+enable_dpi_awareness()
+
 from screenshot_ocr.app import main
 
 if __name__ == "__main__":

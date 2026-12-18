@@ -41,3 +41,15 @@ def test_valid_hotkeys():
     assert hotkeys.is_valid_hotkey("<ctrl>+<alt>+s")
     assert hotkeys.is_valid_hotkey("<alt>+<f9>")
     assert not hotkeys.is_valid_hotkey("<not-a-real-key>")
+
+
+def test_safe_hotkeys_require_modifier_or_function_key():
+    assert hotkeys.is_safe_hotkey("<alt>+s")
+    assert hotkeys.is_safe_hotkey("<ctrl>+<alt>+o")
+    assert hotkeys.is_safe_hotkey("<f9>")
+    assert hotkeys.is_safe_hotkey("<alt>+<f9>")
+
+    assert not hotkeys.is_safe_hotkey("s")
+    assert not hotkeys.is_safe_hotkey("<ctrl>")
+    assert not hotkeys.is_safe_hotkey("<not-a-real-key>")
+    assert not hotkeys.is_safe_hotkey("<ctrl>+a+b")

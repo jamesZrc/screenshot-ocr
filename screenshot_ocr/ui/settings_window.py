@@ -1,4 +1,4 @@
-"""快捷键设置窗口。"""
+"""快捷键设置窗口（只录制截图识别快捷键）。"""
 
 from __future__ import annotations
 
@@ -11,36 +11,31 @@ from ..config import DEFAULT_CONFIG
 from ..hotkeys import (
     build_hotkey_spec,
     format_hotkey_display,
-    is_valid_hotkey,
+    is_safe_hotkey,
     main_key_token,
     mod_token,
 )
 
 
 class SettingsWindow(tk.Toplevel):
-    """录制并校验截图/退出快捷键；保存与关闭后的动作由外部回调处理。"""
+    """保存与关闭后的动作由外部回调处理。"""
 
-    def __init__(self, master, config: dict, on_save, on_closed):
+    def __init__(self, master, capture: str, on_save, on_closed, scale: float = 1.0):
         super().__init__(master)
         self._on_save = on_save
         self._on_closed = on_closed
         self._closed = False
+        self._edit_capture = capture
 
         self._cap_listener = None
-        self._cap_target = None
         self._cap_mods: set[str] = set()
         self._cap_done = False
-
-        self._edit_cfg = {
-            "capture": config["capture"],
-            "quit": config["quit"],
-        }
 
         self.title("设置快捷键")
         self.resizable(False, False)
         self.attributes("-topmost", True)
 
-        w, h = 430, 240
+        w, h = int(420 * scale), int(190 * scale)
         sw = self.winfo_screenwidth()
         sh = self.winfo_screenheight()
         x = (sw - w) // 2
@@ -56,8 +51,7 @@ class SettingsWindow(tk.Toplevel):
             font=("Microsoft YaHei UI", 11, "bold"),
         ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 12))
 
-        self._cap_var = tk.StringVar(value=format_hotkey_display(self._edit_cfg["capture"]))
-        self._quit_var = tk.StringVar(value=format_hotkey_display(self._edit_cfg["quit"]))
+        self._cap_var = tk.StringVar(value=format_hotkey_display(self._edit_capture))
         self._hint_var = tk.StringVar(
             value="点击“录制”后按下新快捷键组合，例如 Alt + S / Ctrl + Alt + O / F9。"
         )
@@ -69,28 +63,18 @@ class SettingsWindow(tk.Toplevel):
         ttk.Button(
             frame,
             text="录制",
-            command=lambda: self._start_capture("capture"),
+            command=self._start_capture,
         ).grid(row=1, column=2, sticky="e")
-
-        ttk.Label(frame, text="退出程序快捷键：").grid(row=2, column=0, sticky="w", pady=6)
-        ttk.Label(frame, textvariable=self._quit_var, width=20).grid(
-            row=2, column=1, sticky="w", padx=8
-        )
-        ttk.Button(
-            frame,
-            text="录制",
-            command=lambda: self._start_capture("quit"),
-        ).grid(row=2, column=2, sticky="e")
 
         ttk.Label(
             frame,
             textvariable=self._hint_var,
-            wraplength=390,
+            wraplength=int(380 * scale),
             foreground="#666666",
-        ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(12, 12))
+        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(10, 12))
 
         btn_row = ttk.Frame(frame)
-        btn_row.grid(row=4, column=0, columnspan=3, sticky="e")
+        btn_row.grid(row=3, column=0, columnspan=3, sticky="e")
 
         ttk.Button(btn_row, text="恢复默认", command=self._reset_default).pack(
             side="left", padx=(0, 8)
@@ -114,7 +98,6 @@ class SettingsWindow(tk.Toplevel):
         self._cap_done = True
         lis = self._cap_listener
         self._cap_listener = None
-        self._cap_target = None
         self._cap_mods = set()
         if lis is not None:
             try:
@@ -122,14 +105,10 @@ class SettingsWindow(tk.Toplevel):
             except Exception:
                 pass
 
-    def _finish_capture_ui(self, target, spec):
+    def _finish_capture_ui(self, spec):
         self._stop_capture_listener()
-        if target == "capture":
-            self._edit_cfg["capture"] = spec
-            self._cap_var.set(format_hotkey_display(spec))
-        elif target == "quit":
-            self._edit_cfg["quit"] = spec
-            self._quit_var.set(format_hotkey_display(spec))
+        self._edit_capture = spec
+        self._cap_var.set(format_hotkey_display(spec))
         self._hint_var.set(f"已录制：{format_hotkey_display(spec)}，点击“保存”生效。")
 
     def _cancel_recording_ui(self):
@@ -142,9 +121,8 @@ class SettingsWindow(tk.Toplevel):
     def _warn_unsupported_combo(self):
         self._hint_var.set("不支持的快捷键组合，请重试。")
 
-    def _start_capture(self, target):
+    def _start_capture(self):
         self._stop_capture_listener()
-        self._cap_target = target
         self._cap_mods = set()
         self._cap_done = False
         self._hint_var.set("正在录制，请按下快捷键组合（按 Esc 取消录制）...")
@@ -173,13 +151,12 @@ class SettingsWindow(tk.Toplevel):
                 return
 
             spec = build_hotkey_spec(mods, main_tok)
-            if not is_valid_hotkey(spec):
+            if not is_safe_hotkey(spec):
                 self.after(0, self._warn_unsupported_combo)
                 return
 
             self._cap_done = True
-            t = self._cap_target
-            self.after(0, lambda: self._finish_capture_ui(t, spec))
+            self.after(0, lambda: self._finish_capture_ui(spec))
 
         def on_release(key):
             mt = mod_token(key)
@@ -194,33 +171,20 @@ class SettingsWindow(tk.Toplevel):
     # ---------------- 操作 ----------------
     def _reset_default(self):
         self._stop_capture_listener()
-        self._edit_cfg["capture"] = DEFAULT_CONFIG["capture"]
-        self._edit_cfg["quit"] = DEFAULT_CONFIG["quit"]
-        self._cap_var.set(format_hotkey_display(self._edit_cfg["capture"]))
-        self._quit_var.set(format_hotkey_display(self._edit_cfg["quit"]))
+        self._edit_capture = DEFAULT_CONFIG["capture"]
+        self._cap_var.set(format_hotkey_display(self._edit_capture))
         self._hint_var.set("已恢复默认快捷键，点击“保存”生效。")
 
     def _save(self):
-        if self._edit_cfg["capture"] == self._edit_cfg["quit"]:
-            messagebox.showwarning(
-                "快捷键冲突",
-                "截图快捷键和退出快捷键不能相同，请重新设置。",
-                parent=self,
-            )
-            return
-
-        if not (
-            is_valid_hotkey(self._edit_cfg["capture"])
-            and is_valid_hotkey(self._edit_cfg["quit"])
-        ):
+        if not is_safe_hotkey(self._edit_capture):
             messagebox.showwarning(
                 "快捷键无效",
-                "存在无效的快捷键组合，请重新录制。",
+                "快捷键组合无效，请重新录制。",
                 parent=self,
             )
             return
 
-        self._on_save(dict(self._edit_cfg))
+        self._on_save(self._edit_capture)
         self._close()
 
     def _cancel(self):

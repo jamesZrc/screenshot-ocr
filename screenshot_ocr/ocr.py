@@ -1,83 +1,293 @@
-"""PaddleOCR 模型加载与图片识别。"""
+"""OCR 模型加载、运行方式选择与图片识别。"""
 
 from __future__ import annotations
 
+import os
 import threading
+from dataclasses import dataclass
+from typing import Callable
 
 import numpy as np
 
 from . import paths
+from .config import VALID_RUNTIMES, VALID_TIERS
 from .logger import log
+
+StatusCallback = Callable[[str], None] | None
 
 try:
     from paddleocr import PaddleOCR
-except ImportError:
+except Exception as _exc:  # ImportError 或 Paddle 运行库加载失败
     PaddleOCR = None
+    _PADDLE_IMPORT_ERROR: Exception | None = _exc
+else:
+    _PADDLE_IMPORT_ERROR = None
 
-_DET_MODEL_NAME = "PP-OCRv6_small_det"
-_REC_MODEL_NAME = "PP-OCRv6_small_rec"
-
-_ocr_instance = None
-_ocr_lock = threading.Lock()
+_MODEL_PREFIX = "PP-OCRv6"
+_ONNX_RUNTIMES = frozenset({"onnxruntime-openvino", "onnxruntime", "onnxruntime-cpu"})
+_AUTO_ORDER = ("onnxruntime-openvino", "onnxruntime", "onnxruntime-cpu", "paddle")
 
 
-def _resolve_model_dirs():
+@dataclass(frozen=True)
+class LoadResult:
+    tier: str
+    requested_runtime: str
+    effective_runtime: str
+    fallback: bool
+
+
+def model_names_by_tier(tier: str) -> tuple[str, str]:
+    if tier not in VALID_TIERS:
+        tier = "small"
+    return f"{_MODEL_PREFIX}_{tier}_det", f"{_MODEL_PREFIX}_{tier}_rec"
+
+
+def _has_paddle_model(path) -> bool:
+    has_graph = (path / "inference.json").exists() or (path / "inference.pdmodel").exists()
+    return has_graph and (path / "inference.pdiparams").exists()
+
+
+def _has_onnx_model(path) -> bool:
+    return (path / "inference.onnx").exists()
+
+
+def resolve_model_dirs(tier: str, runtime: str):
+    """按运行方式返回本地模型目录；找不到就返回 (None, None) 交给 PaddleX 缓存解析。"""
+    det_name, rec_name = model_names_by_tier(tier)
+    use_onnx = runtime in _ONNX_RUNTIMES
+
     for root in paths.model_root_candidates():
-        det_dir = root / _DET_MODEL_NAME
-        rec_dir = root / _REC_MODEL_NAME
-        if det_dir.exists() and rec_dir.exists():
-            log(f"使用本地模型目录: {root}")
-            return str(det_dir), str(rec_dir)
+        if use_onnx:
+            candidates = (
+                (root / f"{det_name}_onnx", root / f"{rec_name}_onnx"),
+                (root / det_name, root / rec_name),
+            )
+            checker = _has_onnx_model
+        else:
+            candidates = ((root / det_name, root / rec_name),)
+            checker = _has_paddle_model
 
-    log("未发现本地 official_models，使用默认缓存模型目录。")
+        for det_dir, rec_dir in candidates:
+            if checker(det_dir) and checker(rec_dir):
+                log(f"使用本地模型目录: {root} / {det_name}, {rec_name}")
+                return str(det_dir), str(rec_dir)
+
+    log("未发现与当前运行方式匹配的本地模型，使用 PaddleX 缓存/官方模型。")
     return None, None
 
 
-def get_ocr(status_cb=None):
-    global _ocr_instance
+def available_onnx_providers() -> list[str]:
+    try:
+        import onnxruntime as ort
+    except Exception:
+        return []
+    try:
+        return list(ort.get_available_providers())
+    except Exception:
+        return []
 
-    def report(msg):
-        log(msg)
-        if status_cb:
+
+def _paddle_available() -> bool:
+    return PaddleOCR is not None
+
+
+def _runtime_availability(runtime: str, providers: list[str], paddle_ok: bool) -> tuple[bool, str]:
+    if runtime == "auto":
+        if providers or paddle_ok:
+            return True, ""
+        return False, "没有可用的 OCR 引擎"
+
+    if runtime == "onnxruntime-openvino":
+        if "OpenVINOExecutionProvider" in providers:
+            return True, ""
+        if not providers:
+            return False, "未安装 onnxruntime"
+        return False, "缺少 OpenVINOExecutionProvider"
+
+    if runtime == "onnxruntime":
+        if providers:
+            return True, ""
+        return False, "未安装 onnxruntime"
+
+    if runtime == "onnxruntime-cpu":
+        if "CPUExecutionProvider" in providers:
+            return True, ""
+        if not providers:
+            return False, "未安装 onnxruntime"
+        return False, "缺少 CPUExecutionProvider"
+
+    if runtime == "paddle":
+        if paddle_ok:
+            return True, ""
+        return False, "PaddleOCR 不可用"
+
+    return False, "未知运行方式"
+
+
+def runtime_options() -> list[dict]:
+    """返回模型运行方式的列表与可用性，供托盘菜单显示。"""
+    providers = available_onnx_providers()
+    paddle_ok = _paddle_available()
+    options = []
+    for runtime in VALID_RUNTIMES:
+        available, reason = _runtime_availability(runtime, providers, paddle_ok)
+        options.append({"id": runtime, "available": available, "reason": reason})
+    return options
+
+
+def _engine_config_for(runtime: str) -> dict | None:
+    if runtime == "onnxruntime-openvino":
+        device_type = os.getenv("OCR_OV_DEVICE", "AUTO")
+        return {
+            "providers": ["OpenVINOExecutionProvider", "CPUExecutionProvider"],
+            "provider_options": [{"device_type": device_type}, {}],
+        }
+    if runtime == "onnxruntime-cpu":
+        return {
+            "providers": ["CPUExecutionProvider"],
+            "provider_options": [{}],
+        }
+    return None
+
+
+def _report(status_cb: StatusCallback, msg: str) -> None:
+    log(msg)
+    if status_cb:
+        try:
             status_cb(msg)
-
-    if _ocr_instance is None:
-        with _ocr_lock:
-            if _ocr_instance is None:
-                if PaddleOCR is None:
-                    raise RuntimeError(
-                        "未安装 PaddleOCR，请先执行: pip install paddlepaddle paddleocr"
-                    )
-
-                det_dir, rec_dir = _resolve_model_dirs()
-                report("正在加载 OCR 模型 (PP-OCRv6_small / Paddle 引擎)...")
-
-                kwargs = dict(
-                    use_doc_orientation_classify=False,
-                    use_doc_unwarping=False,
-                    use_textline_orientation=False,
-                    text_detection_model_name=_DET_MODEL_NAME,
-                    text_recognition_model_name=_REC_MODEL_NAME,
-                )
-                if det_dir and rec_dir:
-                    kwargs["text_detection_model_dir"] = det_dir
-                    kwargs["text_recognition_model_dir"] = rec_dir
-
-                _ocr_instance = PaddleOCR(**kwargs)
-                report("OCR 模型加载完成。")
-
-    return _ocr_instance
+        except Exception:
+            pass
 
 
-def recognize_text(image) -> list[str]:
-    """返回按识别框顺序排列的文本行。"""
-    ocr = get_ocr()
-    img_arr = np.asarray(image.convert("RGB"))
-    result = ocr.predict(img_arr)
+def _create_ocr_instance(tier: str, runtime: str, status_cb: StatusCallback = None):
+    if runtime not in _ONNX_RUNTIMES and runtime != "paddle":
+        raise ValueError(f"未知 OCR 运行方式: {runtime}")
 
-    content: list[str] = []
-    for res in result:
-        texts = res.get("rec_texts") if isinstance(res, dict) else getattr(res, "rec_texts", None)
-        if texts:
-            content.extend(texts)
-    return content
+    if runtime == "paddle" and PaddleOCR is None:
+        detail = f"（{_PADDLE_IMPORT_ERROR}）" if _PADDLE_IMPORT_ERROR else ""
+        raise RuntimeError(
+            "PaddleOCR 不可用，请先执行: pip install paddlepaddle paddleocr" + detail
+        )
+
+    det_name, rec_name = model_names_by_tier(tier)
+    det_dir, rec_dir = resolve_model_dirs(tier, runtime)
+
+    _report(status_cb, f"正在加载 OCR 模型（{tier} / {runtime}）...")
+
+    kwargs = dict(
+        use_doc_orientation_classify=False,
+        use_doc_unwarping=False,
+        use_textline_orientation=False,
+        text_detection_model_name=det_name,
+        text_recognition_model_name=rec_name,
+    )
+    if det_dir and rec_dir:
+        kwargs["text_detection_model_dir"] = det_dir
+        kwargs["text_recognition_model_dir"] = rec_dir
+
+    if runtime in _ONNX_RUNTIMES:
+        kwargs["engine"] = "onnxruntime"
+        engine_config = _engine_config_for(runtime)
+        if engine_config is not None:
+            kwargs["engine_config"] = engine_config
+
+    instance = PaddleOCR(**kwargs)
+    _report(status_cb, f"OCR 模型加载完成（{tier} / {runtime}）。")
+    return instance
+
+
+def _candidate_runtimes(requested: str) -> list[str]:
+    if requested == "auto":
+        if os.getenv("OCR_USE_ONNX_OPENVINO", "1") == "0":
+            return ["paddle"]
+        return list(_AUTO_ORDER)
+    if requested in _ONNX_RUNTIMES:
+        return [requested, "paddle"]
+    if requested == "paddle":
+        return ["paddle"]
+    return list(_AUTO_ORDER)
+
+
+def _load_engine(tier: str, runtime: str, status_cb: StatusCallback = None):
+    tier = tier if tier in VALID_TIERS else "small"
+    requested = runtime if runtime in VALID_RUNTIMES else "auto"
+
+    providers = available_onnx_providers()
+    paddle_ok = _paddle_available()
+    errors: list[str] = []
+
+    for candidate in _candidate_runtimes(requested):
+        available, reason = _runtime_availability(candidate, providers, paddle_ok)
+        if not available:
+            msg = f"运行方式 {candidate} 不可用（{reason}），跳过。"
+            _report(status_cb, msg)
+            errors.append(msg)
+            continue
+
+        try:
+            instance = _create_ocr_instance(tier, candidate, status_cb=status_cb)
+        except Exception as e:
+            msg = f"运行方式 {candidate} 加载失败: {e}"
+            _report(status_cb, msg)
+            errors.append(msg)
+            continue
+
+        effective = candidate
+        fallback = requested not in ("auto", "paddle") and effective != requested
+        result = LoadResult(
+            tier=tier,
+            requested_runtime=requested,
+            effective_runtime=effective,
+            fallback=fallback,
+        )
+        if fallback:
+            msg = f"所选运行方式 {requested} 不可用，已回退到 {effective}。"
+            _report(status_cb, msg)
+        return instance, result
+
+    if PaddleOCR is None and _PADDLE_IMPORT_ERROR is not None:
+        errors.append(f"PaddleOCR 导入错误: {_PADDLE_IMPORT_ERROR}")
+
+    raise RuntimeError(
+        "没有可用的 OCR 运行方式：\n" + "\n".join(errors or ["未知错误"])
+    )
+
+
+class OcrService:
+    """持有当前 OCR 实例；模型切换成功后才替换旧实例。"""
+
+    def __init__(self):
+        self._instance = None
+        self._result: LoadResult | None = None
+        self._lock = threading.Lock()
+        self._load_lock = threading.Lock()
+
+    def load(self, tier: str, runtime: str, status_cb: StatusCallback = None) -> LoadResult:
+        tier = tier if tier in VALID_TIERS else "small"
+        runtime = runtime if runtime in VALID_RUNTIMES else "auto"
+        with self._load_lock:
+            instance, result = _load_engine(tier, runtime, status_cb=status_cb)
+            with self._lock:
+                self._instance = instance
+                self._result = result
+            return result
+
+    def recognize(self, image) -> list[str]:
+        with self._lock:
+            instance = self._instance
+        if instance is None:
+            raise RuntimeError("OCR 模型尚未加载")
+
+        img_arr = np.asarray(image.convert("RGB"))
+        result = instance.predict(img_arr)
+
+        content: list[str] = []
+        for res in result:
+            texts = res.get("rec_texts") if isinstance(res, dict) else getattr(res, "rec_texts", None)
+            if texts:
+                content.extend(texts)
+        return content
+
+    def status(self) -> LoadResult | None:
+        with self._lock:
+            return self._result

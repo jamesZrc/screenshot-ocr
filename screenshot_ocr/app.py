@@ -9,14 +9,16 @@ import sys
 import threading
 import time
 import tkinter as tk
+import traceback
 
 import clipboard as clip
 from pynput import keyboard
 
-from .config import DEFAULT_CONFIG, load_config, save_config
+from .config import VALID_RUNTIMES, VALID_TIERS, load_config, save_config
 from .hotkeys import format_hotkey_display
 from .logger import log
-from .ocr import get_ocr, recognize_text
+from .ocr import OcrService, runtime_options
+from .screen import enable_dpi_awareness, get_system_scale
 from .singleton import ensure_single_instance
 from .ui.overlay import ScreenshotOverlay
 from .ui.settings_window import SettingsWindow
@@ -50,19 +52,49 @@ class ScreenshotApp:
 
         self.config = load_config()
 
+        enable_dpi_awareness()
         self.root = tk.Tk()
         self.root.withdraw()
         self.root.title("ScreenshotOCR Background")
+        self.root.report_callback_exception = self._report_tk_exception
 
+        self._ui_scale = 1.0
+        try:
+            self._ui_scale = get_system_scale()
+            self.root.tk.call("tk", "scaling", (96.0 * self._ui_scale) / 72.0)
+        except Exception:
+            self._ui_scale = 1.0
+
+        self.ocr = OcrService()
         self._ocr_busy = threading.Lock()
         self._status_queue: queue.Queue = queue.Queue()
         self._closing = False
         self._started = False
         self._ready_at = None
 
+        self._config_lock = threading.Lock()
+
+        self._model_lock = threading.Lock()
+        self._model_request: tuple[str, str] | None = None
+        self._model_worker_running = False
+
+    def _report_tk_exception(self, exc, val, tb):
+        text = "".join(traceback.format_exception(exc, val, tb))
+        log(f"Tk 回调异常:\n{text}")
+        if self._closing or os.name != "nt":
+            return
+        try:
+            ctypes.windll.user32.MessageBoxW(0, str(val), "界面异常", 0x10)
+        except Exception:
+            pass
+
     # ---------------- 启动/退出 ----------------
     def run(self):
-        self.splash = StartupWindow(self.root, on_close=self.request_quit)
+        self.splash = StartupWindow(
+            self.root,
+            on_close=self.request_quit,
+            scale=self._ui_scale,
+        )
         threading.Thread(target=self._init_worker, daemon=True).start()
         self.root.after(80, self._poll_startup)
 
@@ -82,16 +114,18 @@ class ScreenshotApp:
                 )
                 return
 
-            get_ocr(status_cb=cb)
-            cfg = self.config
-            self._status_queue.put(
-                (
-                    "ready",
-                    "模型加载完成，即将转入后台常驻\n"
-                    f"按 {format_hotkey_display(cfg['capture'])} 开始截图识别，"
-                    f"Esc 取消选区，{format_hotkey_display(cfg['quit'])} 退出",
-                )
+            result = self.ocr.load(
+                tier=self.config["model_tier"],
+                runtime=self.config["model_runtime"],
+                status_cb=cb,
             )
+            hotkey = format_hotkey_display(self.config["capture"])
+            ready_msg = (
+                "模型加载完成，即将转入后台常驻\n"
+                f"按 {hotkey} 开始截图识别，"
+                f"当前模型：{result.tier}，运行方式：{result.effective_runtime}"
+            )
+            self._status_queue.put(("ready", ready_msg))
         except Exception as e:
             log(f"启动异常: {e}")
             self._status_queue.put(("error", f"启动失败：{e}"))
@@ -134,12 +168,15 @@ class ScreenshotApp:
 
         self.root.withdraw()
 
-        # 启动托盘图标 + 全局热键
         self.tray_icon = start_tray_icon(
             on_capture=self.capture_trigger.set,
             on_settings=self.settings_trigger.set,
             on_quit=self.quit_trigger.set,
+            on_select_tier=self._select_tier,
+            on_select_runtime=self._select_runtime,
             get_config=lambda: self.config,
+            get_model_state=self._model_state,
+            get_runtime_options=runtime_options,
         )
         self._start_hotkey_listener()
 
@@ -193,11 +230,6 @@ class ScreenshotApp:
     def _start_hotkey_listener(self):
         self._stop_hotkey_listener()
         cfg = self.config
-        if cfg["capture"] == cfg["quit"]:
-            log("截图快捷键与退出快捷键不能相同，已恢复默认。")
-            cfg = dict(DEFAULT_CONFIG)
-            self.config = cfg
-            save_config(cfg)
 
         def on_capture():
             try:
@@ -205,26 +237,12 @@ class ScreenshotApp:
             except Exception:
                 pass
 
-        def on_quit():
-            try:
-                self.quit_trigger.set()
-            except Exception:
-                pass
-
         try:
-            lis = keyboard.GlobalHotKeys(
-                {
-                    cfg["capture"]: on_capture,
-                    cfg["quit"]: on_quit,
-                }
-            )
+            lis = keyboard.GlobalHotKeys({cfg["capture"]: on_capture})
             lis.daemon = True
             lis.start()
             self.listener = lis
-            log(
-                f"全局快捷键已启动：截图={format_hotkey_display(cfg['capture'])}, "
-                f"退出={format_hotkey_display(cfg['quit'])}"
-            )
+            log(f"全局快捷键已启动：截图={format_hotkey_display(cfg['capture'])}")
         except Exception as e:
             log(f"启动全局快捷键失败: {e}")
 
@@ -245,26 +263,149 @@ class ScreenshotApp:
 
         self.settings_window = SettingsWindow(
             self.root,
-            config=self.config,
+            capture=self.config["capture"],
             on_save=self._save_settings,
             on_closed=self._settings_window_closed,
+            scale=self._ui_scale,
         )
 
-    def _save_settings(self, cfg: dict):
-        self.config = dict(cfg)
-        save_config(self.config)
+    def _save_settings(self, capture: str):
+        self._update_config(capture=capture)
+        self._refresh_tray_menu()
+        log("快捷键设置已更新并生效。")
 
+    def _update_config(self, **changes):
+        with self._config_lock:
+            cfg = dict(self.config)
+            cfg.update(changes)
+            self.config = cfg
+            save_config(cfg)
+            return cfg
+
+    def _settings_window_closed(self):
+        self.settings_window = None
+        self._start_hotkey_listener()
+
+    # ---------------- 模型切换 ----------------
+    def _model_state(self) -> dict:
+        status = self.ocr.status()
+        with self._model_lock:
+            request = self._model_request
+        if request is not None:
+            requested_tier, requested_runtime = request
+            switching = True
+        else:
+            requested_tier = self.config["model_tier"]
+            requested_runtime = self.config["model_runtime"]
+            switching = False
+
+        return {
+            "tier": status.tier if status else requested_tier,
+            "requested_tier": requested_tier,
+            "requested_runtime": requested_runtime,
+            "effective_runtime": status.effective_runtime if status else None,
+            "fallback": status.fallback if status else False,
+            "switching": switching,
+        }
+
+    def _select_tier(self, tier: str):
+        if tier not in VALID_TIERS:
+            return
+        with self._model_lock:
+            request = self._model_request
+        runtime = request[1] if request else self.config["model_runtime"]
+        self._request_model_change(tier, runtime)
+
+    def _select_runtime(self, runtime: str):
+        if runtime not in VALID_RUNTIMES:
+            return
+        with self._model_lock:
+            request = self._model_request
+        tier = request[0] if request else self.config["model_tier"]
+        self._request_model_change(tier, runtime)
+
+    def _request_model_change(self, tier: str, runtime: str):
+        if tier not in VALID_TIERS or runtime not in VALID_RUNTIMES:
+            return
+
+        start_worker = False
+        with self._model_lock:
+            if self._model_request is not None and self._model_request == (tier, runtime):
+                return
+            if self._model_request is None:
+                status = self.ocr.status()
+                same_selection = (
+                    self.config["model_tier"],
+                    self.config["model_runtime"],
+                ) == (tier, runtime)
+                already_loaded = bool(
+                    status
+                    and status.tier == tier
+                    and status.requested_runtime == runtime
+                    and not status.fallback
+                )
+                if same_selection and already_loaded:
+                    return
+            self._model_request = (tier, runtime)
+            if not self._model_worker_running:
+                self._model_worker_running = True
+                start_worker = True
+
+        self._refresh_tray_menu()
+        if start_worker:
+            threading.Thread(target=self._model_worker, daemon=True).start()
+
+    def _model_worker(self):
+        while True:
+            with self._model_lock:
+                request = self._model_request
+                if request is None:
+                    self._model_worker_running = False
+                    return
+
+            tier, runtime = request
+            result = None
+            error = None
+            try:
+                result = self.ocr.load(tier=tier, runtime=runtime)
+            except Exception as e:
+                error = e
+                log(f"模型切换失败（{tier} / {runtime}）: {e}")
+
+            if error is None:
+                self._update_config(model_tier=tier, model_runtime=runtime)
+
+                if result.fallback:
+                    msg = (
+                        f"模型已加载：{tier}，所选运行方式 {runtime} 不可用，"
+                        f"当前使用 {result.effective_runtime}"
+                    )
+                else:
+                    msg = f"模型已切换：{tier} / {result.effective_runtime}"
+                log(msg)
+                self._notify(msg)
+            else:
+                self._notify(f"模型切换失败：{tier} / {runtime}，继续使用当前模型")
+
+            with self._model_lock:
+                if self._model_request == request:
+                    self._model_request = None
+
+            self._refresh_tray_menu()
+
+    def _refresh_tray_menu(self):
         try:
             if self.tray_icon is not None:
                 self.tray_icon.update_menu()
         except Exception:
             pass
 
-        log("快捷键设置已更新并生效。")
-
-    def _settings_window_closed(self):
-        self.settings_window = None
-        self._start_hotkey_listener()
+    def _notify(self, message: str, title: str = "截图文字识别"):
+        try:
+            if self.tray_icon is not None:
+                self.tray_icon.notify(message, title)
+        except Exception as e:
+            log(f"托盘通知失败: {e}")
 
     # ---------------- 截图/OCR ----------------
     def _open_screenshot_overlay(self):
@@ -295,22 +436,32 @@ class ScreenshotApp:
         if not self._ocr_busy.acquire(blocking=False):
             msg = "上一次识别还没结束，已忽略本次截图。"
             log(msg)
-            print(msg)
             return
 
         try:
-            content = recognize_text(image)
+            content = self.ocr.recognize(image)
+            status = self.ocr.status()
+            tier = status.tier if status else "?"
+            runtime = status.effective_runtime if status else "?"
+
+            if not content:
+                msg = f"[OCR] 未识别到文字（模型={tier}，运行方式={runtime}），剪贴板保持不变"
+                log(msg)
+                self._notify("未识别到文字，剪贴板保持不变")
+                return
+
             text = "\n".join(content)
             _copy_to_clipboard(text)
 
-            msg = f"[OCR] 已识别 {len(content)} 行文本并复制到剪贴板"
+            msg = (
+                f"[OCR] 已识别 {len(content)} 行文本并复制到剪贴板"
+                f"（模型={tier}，运行方式={runtime}）"
+            )
             log(msg)
-            print(msg)
 
         except Exception as err:
             msg = f"[OCR] 识别失败: {err}"
             log(msg)
-            print(msg)
 
             if os.name == "nt":
                 try:
