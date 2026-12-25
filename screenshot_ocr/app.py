@@ -104,6 +104,10 @@ class ScreenshotApp:
         )
         threading.Thread(target=self._init_worker, daemon=True).start()
         self.root.after(80, self._poll_startup)
+        if sys.platform == "darwin":
+            from .macos_permissions import request_macos_permissions
+
+            self.root.after(300, request_macos_permissions)
 
         try:
             self.root.mainloop()
