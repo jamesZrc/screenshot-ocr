@@ -244,6 +244,9 @@ def _create_ocr_instance(tier: str, runtime: str, status_cb: StatusCallback = No
             "缺少 OpenVINO 运行时，请先安装 openvino（Windows 需与 onnxruntime-openvino 配合）。"
         )
 
+    # 关键：只加这一行，让 screen_shot.py 的补丁知道当前选中的运行方式
+    os.environ["SCREENSHOT_OCR_ACTIVE_RUNTIME"] = runtime
+
     det_name, rec_name = model_names_by_tier(tier)
     det_dir, rec_dir = resolve_model_dirs(tier, runtime)
 
