@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import os
 import queue
+import signal
 import sys
 import threading
 import time
@@ -96,12 +97,23 @@ class ScreenshotApp:
             pass
 
     # ---------------- 启动/退出 ----------------
+    def _on_termination_signal(self, signum, frame):
+        # 只设置事件，由 Tk 主循环执行真正的退出流程；不要在信号处理器里
+        # 直接操作 Tk/AppKit。macOS 上单例接管的第二个实例会发送 SIGTERM。
+        self.quit_trigger.set()
+
     def run(self):
         self.splash = StartupWindow(
             self.root,
             on_close=self.request_quit,
             scale=self._ui_scale,
         )
+        if os.name != "nt":
+            try:
+                signal.signal(signal.SIGTERM, self._on_termination_signal)
+                signal.signal(signal.SIGINT, self._on_termination_signal)
+            except Exception:
+                pass
         threading.Thread(target=self._init_worker, daemon=True).start()
         self.root.after(80, self._poll_startup)
         if sys.platform == "darwin":
@@ -143,6 +155,12 @@ class ScreenshotApp:
 
     def _poll_startup(self):
         if self._closing:
+            return
+
+        if self.quit_trigger.is_set():
+            self.quit_trigger.clear()
+            log("收到退出信号，退出程序。")
+            self.request_quit()
             return
 
         try:
