@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
+
+_UI_FONT = "PingFang SC" if sys.platform == "darwin" else "Microsoft YaHei UI"
 
 
 class StartupWindow:
@@ -26,7 +29,7 @@ class StartupWindow:
         ttk.Label(
             frame,
             text="截图文字识别 (PaddleOCR PP-OCRv6)",
-            font=("Microsoft YaHei UI", 11, "bold"),
+            font=(_UI_FONT, 11, "bold"),
         ).pack(anchor="w")
 
         self.status_var = tk.StringVar(value="正在初始化...")
@@ -45,9 +48,14 @@ class StartupWindow:
         self.progress.pack(anchor="w", pady=(0, 10))
         self.progress.start(12)
 
+        note = (
+            "macOS 使用系统原生截图选区，支持多显示器"
+            if sys.platform == "darwin"
+            else "支持多显示器：鼠标在哪块屏，遮罩就出现在哪块屏"
+        )
         ttk.Label(
             frame,
-            text="支持多显示器：鼠标在哪块屏，遮罩就出现在哪块屏",
+            text=note,
             foreground="#777777",
         ).pack(anchor="w")
 

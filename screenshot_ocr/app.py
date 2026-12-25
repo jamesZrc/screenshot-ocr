@@ -245,9 +245,17 @@ class ScreenshotApp:
                 pass
 
         try:
-            lis = keyboard.GlobalHotKeys({cfg["capture"]: on_capture})
-            lis.daemon = True
-            lis.start()
+            if sys.platform == "darwin":
+                # pynput 的 Quartz event tap 与 Tk 主循环一起运行会段错误；
+                # macOS 改用 AppKit NSEvent 监听（仍由 Tk 主循环驱动）。
+                from .mac_hotkeys import MacGlobalHotKey
+
+                lis = MacGlobalHotKey(cfg["capture"], on_capture)
+                lis.start()
+            else:
+                lis = keyboard.GlobalHotKeys({cfg["capture"]: on_capture})
+                lis.daemon = True
+                lis.start()
             self.listener = lis
             log(f"全局快捷键已启动：截图={format_hotkey_display(cfg['capture'])}")
         except Exception as e:

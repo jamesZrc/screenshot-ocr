@@ -1,4 +1,4 @@
-"""Windows 屏幕、DPI、多显示器与抓屏辅助。"""
+"""屏幕、DPI、多显示器与抓屏辅助（Windows 遮罩；macOS 原生选区）。"""
 
 from __future__ import annotations
 

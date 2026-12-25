@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 
@@ -14,7 +15,10 @@ from ..hotkeys import (
     is_safe_hotkey,
     main_key_token,
     mod_token,
+    modifier_hint,
 )
+
+_UI_FONT = "PingFang SC" if sys.platform == "darwin" else "Microsoft YaHei UI"
 
 
 class SettingsWindow(tk.Toplevel):
@@ -48,12 +52,17 @@ class SettingsWindow(tk.Toplevel):
         ttk.Label(
             frame,
             text="快捷键设置",
-            font=("Microsoft YaHei UI", 11, "bold"),
+            font=(_UI_FONT, 11, "bold"),
         ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 12))
 
         self._cap_var = tk.StringVar(value=format_hotkey_display(self._edit_capture))
+        example = (
+            "Option + S / Ctrl + Option + O"
+            if sys.platform == "darwin"
+            else "Alt + S / Ctrl + Alt + O"
+        )
         self._hint_var = tk.StringVar(
-            value="点击“录制”后按下新快捷键组合，例如 Alt + S / Ctrl + Alt + O / F9。"
+            value=f"点击“录制”后按下新快捷键组合，例如 {example} / F9。"
         )
 
         ttk.Label(frame, text="截图识别快捷键：").grid(row=1, column=0, sticky="w", pady=6)
@@ -116,7 +125,9 @@ class SettingsWindow(tk.Toplevel):
         self._hint_var.set("已取消录制。")
 
     def _warn_need_modifier(self):
-        self._hint_var.set("普通按键需搭配至少一个修饰键（Ctrl/Alt/Shift/Win），或使用 F1~F12。")
+        self._hint_var.set(
+            f"普通按键需搭配至少一个修饰键（{modifier_hint()}），或使用 F1~F12。"
+        )
 
     def _warn_unsupported_combo(self):
         self._hint_var.set("不支持的快捷键组合，请重试。")
@@ -126,6 +137,37 @@ class SettingsWindow(tk.Toplevel):
         self._cap_mods = set()
         self._cap_done = False
         self._hint_var.set("正在录制，请按下快捷键组合（按 Esc 取消录制）...")
+
+        if sys.platform == "darwin":
+            from ..mac_hotkeys import MacKeyRecorder
+
+            def on_mac_key(mods, main_tok, is_escape):
+                if self._cap_done:
+                    return
+                if is_escape and not mods:
+                    self._cap_done = True
+                    self.after(0, self._cancel_recording_ui)
+                    return
+                if not main_tok:
+                    return
+                if not mods and not main_tok.startswith("<f"):
+                    self.after(0, self._warn_need_modifier)
+                    return
+                spec = build_hotkey_spec(set(mods), main_tok)
+                if not is_safe_hotkey(spec):
+                    self.after(0, self._warn_unsupported_combo)
+                    return
+                self._cap_done = True
+                self.after(0, lambda: self._finish_capture_ui(spec))
+
+            try:
+                recorder = MacKeyRecorder(on_mac_key)
+                recorder.start()
+            except Exception as e:
+                self._hint_var.set(f"无法录制快捷键：{e}")
+                return
+            self._cap_listener = recorder
+            return
 
         def on_press(key):
             if self._cap_done:

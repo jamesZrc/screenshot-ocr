@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 
 from pynput import keyboard
 
@@ -15,6 +16,7 @@ _DISPLAY_MAP = {
     "<enter>": "Enter",
     "<tab>": "Tab",
 }
+_MAC_DISPLAY_MAP = {**_DISPLAY_MAP, "<alt>": "Option", "<cmd>": "Cmd"}
 
 _MOD_TOKENS = frozenset({"<ctrl>", "<alt>", "<shift>", "<cmd>"})
 _FKEY_RE = re.compile(r"^<f(?:[1-9]|1[0-2])>$")
@@ -24,15 +26,23 @@ def format_hotkey_display(spec: str) -> str:
     if not spec:
         return ""
     parts = [p for p in spec.split("+") if p]
+    display_map = _MAC_DISPLAY_MAP if sys.platform == "darwin" else _DISPLAY_MAP
     out = []
     for p in parts:
-        if p in _DISPLAY_MAP:
-            out.append(_DISPLAY_MAP[p])
+        if p in display_map:
+            out.append(display_map[p])
         elif p.startswith("<") and p.endswith(">"):
             out.append(p[1:-1].upper())
         else:
             out.append(p.upper())
     return " + ".join(out)
+
+
+def modifier_hint() -> str:
+    """用于录制界面提示的修饰键名称。"""
+    if sys.platform == "darwin":
+        return "Ctrl/Option/Shift/Cmd"
+    return "Ctrl/Alt/Shift/Win"
 
 
 def mod_token(key) -> str | None:
