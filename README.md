@@ -6,19 +6,20 @@
 
 ## 下载
 
-Windows 10/11 x64（当前 GitHub Release `v0.1.0` 是最初的 onefile 单文件版）：
+Windows 10/11 x64（v0.2.0，onedir 压缩包）：
 
-**[ScreenshotOCR.exe](https://github.com/jamesZrc/screenshot-ocr/releases/latest/download/ScreenshotOCR.exe)**
+**[ScreenshotOCR-v0.2.0-win64.zip](https://github.com/jamesZrc/screenshot-ocr/releases/download/v0.2.0/ScreenshotOCR-v0.2.0-win64.zip)**
 
-> 当前 `main` 分支已改为 onedir 构建（见下方“构建 Windows exe”），尚未发布新的 Release。使用最新代码请自行构建或等待更新发布。
+下载后解压，运行 `ScreenshotOCR\ScreenshotOCR.exe`。请保留整个 `ScreenshotOCR` 文件夹，不能只复制 exe。
 
 - 已内置 Python 3.12、PaddleOCR / PaddlePaddle、ONNX Runtime（含 OpenVINO 与 CPU provider）及 OpenVINO Runtime，不需要单独安装 Python。
-- 模型权重不打包在 exe 中；首次使用会按需从 PaddleX 模型源下载。离线部署时，把 `official_models/` 放到 exe 同目录。
+- 模型权重不打包在 exe 中；首次使用会按需从 PaddleX 模型源下载。离线部署时，把 `official_models/` 放到解压后的 `ScreenshotOCR` 目录。
 - 仍需要 Microsoft Visual C++ 2015-2022 Redistributable (x64)，详见“环境要求”。
-- 单文件 exe 每次启动都会解压运行环境，首次启动或首次下载模型会比较慢。
+- v0.2.0 为 onedir 目录版，启动时不需要像单文件版那样先解压运行环境；首次启动或首次下载模型仍可能较慢。
 - 未做代码签名，Windows SmartScreen 可能提示“未知发布者”；必要时选择“更多信息 → 仍要运行”。
 - 对应版本的 SHA-256 校验值发布在 GitHub Release 说明中。
-- v0.1.0 exe 已在 Win11 的独立目录中验证启动、运行方式切换、OCR、托盘退出，以及空模型缓存下的首次模型下载；详见 [Win11 验证记录](docs/win11-test.md)。
+- v0.2.0 已用 `medium` 模型复测：源码与窗口版 exe 热态识别约 0.54～0.58 秒/次；详见 [Win11 验证记录](docs/win11-test.md)。
+- 历史 `v0.1.0` 单文件版仍保留在 [Releases](https://github.com/jamesZrc/screenshot-ocr/releases) 页面。
 
 ## 功能
 
@@ -241,7 +242,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Python .\.venv\Scripts\pyt
 ## 性能排查
 
 - 对比源码与 exe 时，先确认两边启动日志中的“运行方式”一致；识别日志里的 `OCR耗时` 只包含识别，`总耗时` 还包含写入剪贴板。
-- 当前 `main` 默认构建为 onedir；`v0.1.0` Release 仍是最初的 onefile 单文件版，启动时需要先解压，不要用它和源码/onedir 的启动速度直接比较。
+- 当前 `main` 和 `v0.2.0` Release 均为 onedir；`v0.1.0` Release 是最初的 onefile 单文件版，启动时需要先解压，不要用它和源码/onedir 的启动速度直接比较。
 - ONNX Runtime 日志默认 `ERROR` 级别。若手动把 `SCREENSHOT_OCR_ORT_LOG_SEVERITY` 设为 `1`，会产生大量日志并拖慢启动和首次识别。
 - OpenVINO 线程数可通过 `OCR_OV_THREADS` 指定，Paddle 线程数可通过 `OMP_NUM_THREADS` 指定；两者默认都不再被程序强制限制。
 - 2026-12-25 按实际使用配置用 `medium` 模型复测（`auto` → `onnxruntime-openvino`，热态）：源码约 0.58 秒/次，窗口版 onedir exe 约 0.54～0.57 秒/次。首次加载新模型后的第一次识别可能有 1 秒级冷启动波动，重启后恢复。

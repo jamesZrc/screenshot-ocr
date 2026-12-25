@@ -176,7 +176,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Python .\.venv\Scripts\pyt
 
 - 产物：`dist\ScreenshotOCR\ScreenshotOCR.exe`
 - exe 大小：`50.1` MB；整个 `dist\ScreenshotOCR` 目录约 `826.3` MB
-- SHA256：`1F491C78D6330670BF14EEC18A45124E0815A6981FAAB5E1B9119F26B0F39179`
+- SHA256：`D8BFC931D58A84F44369F7F621D3BBE34F187C52F3443A48A1C4488E525D0640`
 
 独立运行验证：
 
@@ -186,7 +186,8 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Python .\.venv\Scripts\pyt
 - 按实际使用的 `medium` 配置复测（`auto` → `onnxruntime-openvino`）：从 dist 启动，模型加载约 4 秒；识别日志 `OCR耗时=0.538 秒`、第二次 `0.571 秒`。
 - 2026-12-25 在 Win11 上重新运行单元测试：`49 passed`。
 - 分发时必须复制整个 `dist\ScreenshotOCR` 文件夹，不能只复制 exe。
-- 历史 Release `v0.1.0` 仍是单文件 onefile 版（`309126199` 字节，SHA256 `E42084A2613D65DAFD9C9DD60149CDE459B33418707CBAE3BE7415529D55E1E1`）；该版本已完成过独立目录启动、运行方式切换、OCR、托盘退出与空模型缓存下载验证。
+- `v0.2.0` 发布包：`ScreenshotOCR-v0.2.0-win64.zip`（`310947667` 字节，SHA256 `F5ADB4839026FA2B0FE549E83E5E98D3FCDF2FC2E11127C3610BB0C0EBEA30E7`）；解压后运行 `ScreenshotOCR\ScreenshotOCR.exe`，并保留整个 `ScreenshotOCR` 目录。
+- 历史 `v0.1.0` 是最初的单文件 onefile 版（`309126199` 字节，SHA256 `E42084A2613D65DAFD9C9DD60149CDE459B33418707CBAE3BE7415529D55E1E1`），已完成过独立目录启动、运行方式切换、OCR、托盘退出与空模型缓存下载验证。
 
 ### 9. 源码与 exe 识别速度差异定位（2026-12-25）
 
