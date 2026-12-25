@@ -1,13 +1,17 @@
+import sys
+
 from pynput import keyboard
 
 from screenshot_ocr import hotkeys
 
 
 def test_format_hotkey_display():
+    alt = "Option" if sys.platform == "darwin" else "Alt"
+    cmd = "Cmd" if sys.platform == "darwin" else "Win"
     assert hotkeys.format_hotkey_display("") == ""
-    assert hotkeys.format_hotkey_display("<alt>+s") == "Alt + S"
-    assert hotkeys.format_hotkey_display("<ctrl>+<alt>+<f9>") == "Ctrl + Alt + F9"
-    assert hotkeys.format_hotkey_display("<cmd>+<space>") == "Win + Space"
+    assert hotkeys.format_hotkey_display("<alt>+s") == f"{alt} + S"
+    assert hotkeys.format_hotkey_display("<ctrl>+<alt>+<f9>") == f"Ctrl + {alt} + F9"
+    assert hotkeys.format_hotkey_display("<cmd>+<space>") == f"{cmd} + Space"
 
 
 def test_build_hotkey_spec_orders_modifiers():
