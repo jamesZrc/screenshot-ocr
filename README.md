@@ -1,8 +1,8 @@
 # screenshot-ocr
 
-从 `pyutils` 中独立出来的 Windows 截图文字识别工具。
+从 `pyutils` 中独立出来的 Windows / macOS 截图文字识别工具。
 
-按 `Alt+S` 框选屏幕区域 → 本地 OCR 识别 → 写入剪贴板；程序常驻系统托盘，支持自定义快捷键、模型精度和模型运行方式切换。
+Windows 按 `Alt+S`、macOS 按 `Option+S` 框选屏幕区域 → 本地 OCR 识别 → 写入剪贴板；程序常驻系统托盘，支持自定义快捷键、模型精度和模型运行方式切换。
 
 ## 下载
 
@@ -20,12 +20,14 @@ Windows 10/11 x64（v0.2.0，onedir 压缩包）：
 - 对应版本的 SHA-256 校验值发布在 GitHub Release 说明中。
 - v0.2.0 已用 `medium` 模型复测：源码与窗口版 exe 热态识别约 0.54～0.58 秒/次；详见 [Win11 验证记录](docs/win11-test.md)。
 - 历史 `v0.1.0` 单文件版仍保留在 [Releases](https://github.com/jamesZrc/screenshot-ocr/releases) 页面。
+- macOS 目前从源码构建原生 `.app`（见“macOS（Intel）”章节），暂无公开的 Mac 发布包。
 
 ## 功能
 
 - 全局热键框选截图并识别，结果写入剪贴板；空识别结果不会清空剪贴板
 - 系统托盘常驻，支持托盘菜单触发截图、设置快捷键、切换模型和退出
 - `Per-Monitor V2` DPI 感知；高 DPI 和多显示器下使用物理像素坐标，遮罩默认只覆盖鼠标所在显示器
+- macOS 使用系统原生截图选区（`screencapture -i`），不再使用 Tk 遮罩，Retina 与多显示器坐标由系统处理
 - 截图选区支持 `Esc` 或鼠标右键取消
 - 三种模型精度：`Medium / Small / Tiny`
 - 五种模型运行方式：`auto / onnxruntime-openvino / onnxruntime / onnxruntime-cpu / paddle`
@@ -42,7 +44,9 @@ Windows 10/11 x64（v0.2.0，onedir 压缩包）：
 ├─ ocr_start.py                   # Windows 下用 pythonw 启动的辅助脚本
 ├─ screenshot_ocr/
 │  ├─ app.py                      # 应用编排：热键/托盘/窗口/OCR/剪贴板/模型切换的调度
-│  ├─ screen.py                   # Windows DPI、多显示器、坐标与抓屏辅助
+│  ├─ screen.py                   # DPI/抓屏辅助；Windows 遮罩，macOS 原生选区
+│  ├─ mac_hotkeys.py              # macOS NSEvent 全局快捷键与录制
+│  ├─ macos_permissions.py        # macOS 辅助功能/屏幕录制权限引导
 │  ├─ paths.py                    # 配置、日志、PID、模型和图标路径
 │  ├─ logger.py                   # 文件日志
 │  ├─ config.py                   # 快捷键、模型精度、运行方式配置读写
@@ -50,19 +54,22 @@ Windows 10/11 x64（v0.2.0，onedir 压缩包）：
 │  ├─ singleton.py                # 单实例和关闭旧实例
 │  ├─ ocr.py                      # OCR 运行方式选择、模型加载与识别（只返回文本）
 │  └─ ui/
-│     ├─ overlay.py               # 全屏选区遮罩
+│     ├─ overlay.py               # Windows 全屏选区遮罩
 │     ├─ settings_window.py       # 截图快捷键设置窗口
 │     ├─ startup_window.py        # 启动进度窗口
 │     └─ tray.py                  # 托盘图标与菜单
 ├─ tests/                         # 单元测试
 ├─ docs/screenshots/              # Win11 实机验证截图
 ├─ packaging/
-│  ├─ ScreenshotOCR.spec          # PyInstaller 打包配置
-│  └─ icon.ico                    # exe 图标
+│  ├─ ScreenshotOCR.spec          # Windows PyInstaller 打包配置
+│  ├─ macos/                      # macOS 原生启动器与 Info.plist
+│  └─ icon.ico                    # 应用图标
 ├─ build.ps1                      # Windows exe 构建脚本
+├─ build_macos.sh                 # macOS .app 构建脚本
 ├─ requirements.txt
 ├─ requirements-dev.txt
 ├─ requirements-build.txt         # PyInstaller 与可选 ONNX 运行库
+├─ requirements-macos.txt         # macOS Intel 依赖
 └─ pytest.ini
 ```
 
@@ -76,6 +83,8 @@ Windows 10/11 x64（v0.2.0，onedir 压缩包）：
 
 ## 环境要求
 
+macOS 的依赖与安装见下方“macOS（Intel）”章节。以下为 Windows 要求：
+
 - Windows 10/11
 - Python 3.10+；本项目在 Python 3.12.10 上验证
 - Microsoft Visual C++ 2015-2022 Redistributable (x64)。缺少时 PaddlePaddle / PyClipper 会报 `DLL load failed`
@@ -83,6 +92,8 @@ Windows 10/11 x64（v0.2.0，onedir 压缩包）：
 - 如需 ONNX Runtime 运行方式，另装 `onnxruntime-openvino` / `onnxruntime`；使用 `onnxruntime-openvino` 时 Windows 还需要安装 `openvino` 运行时（见下文）
 
 ## 安装
+
+Windows 安装如下；macOS 安装见“macOS（Intel）”章节。
 
 ```powershell
 winget install -e --id Microsoft.VCRedist.2015+.x64
@@ -129,6 +140,8 @@ python -m pip install -r requirements.txt
 .venv\Scripts\python.exe ocr_start.py
 ```
 
+macOS 上使用 `.venv/bin/python screen_shot.py`，或打开构建出的 `ScreenshotOCR.app`；构建和权限设置见“macOS（Intel）”章节。
+
 启动后会先显示模型加载窗口，加载完成后转入后台托盘。启动窗口和托盘状态栏都会显示当前模型精度与实际生效的运行方式。
 
 默认快捷键：
@@ -136,7 +149,7 @@ python -m pip install -r requirements.txt
 - `Alt+S`：框选截图识别
 - `Esc`：取消选区
 
-退出程序请使用托盘菜单的“退出”。新版已移除 `Alt+Q` 退出热键；旧配置中的 `quit` 字段会被自动忽略。右键托盘图标可以打开“设置快捷键...”窗口，且该窗口只录制截图识别快捷键。
+退出程序请使用托盘菜单的“退出”。新版已移除 `Alt+Q` 退出热键；旧配置中的 `quit` 字段会被自动忽略。托盘菜单中的“设置快捷键...”可以打开快捷键设置窗口，且该窗口只录制截图识别快捷键（Windows 右键托盘图标；macOS 左键单击菜单栏图标）。
 
 ## 模型精度
 
@@ -168,6 +181,7 @@ python -m pip install -r requirements.txt
 - 切换模型时先构建新实例，加载成功后才替换旧实例；加载失败不会影响当前截图识别。
 - 本地模型目录会按运行方式匹配格式：Paddle 格式目录只交给 `paddle`，ONNX 格式目录只交给 ONNX Runtime，避免把 Paddle 格式目录传给 `onnxruntime` 引擎。
 - 兼容历史环境变量：`OCR_USE_ONNX_OPENVINO=0` 时 `auto` 直接使用 `paddle`；`OCR_OV_DEVICE` 可设置 OpenVINO 的 `device_type`，默认 `AUTO`。
+- macOS Intel 上 `paddle` 和 `onnxruntime-openvino` 不可用（原因见“macOS（Intel）”章节）；`auto` 实际使用 `onnxruntime`。
 - 线程：不强制 `OMP_NUM_THREADS=1`；可用 `OMP_NUM_THREADS` 控制 Paddle 线程数，用 `OCR_OV_THREADS` 控制 OpenVINO 线程数。未设置时由对应引擎自行决定。
 - 日志：ONNX Runtime 默认使用 `ERROR` 级别（`SCREENSHOT_OCR_ORT_LOG_SEVERITY=3`）。排障时可把该变量设为 `1`，但会显著增加日志量，并明显拖慢模型加载与首次识别，日常使用不要开启。
 
@@ -176,7 +190,7 @@ python -m pip install -r requirements.txt
 程序按以下顺序查找本地模型；找不到时交给 PaddleX 使用缓存/官方模型：
 
 1. 项目根目录下的 `official_models/`（打包运行时也支持 `_MEIPASS` 和 exe 同级目录）
-2. `%LOCALAPPDATA%\ScreenshotOCR\paddlex_cache\official_models\`（程序首次运行时的下载缓存） / PaddleX 官方模型源
+2. `%LOCALAPPDATA%\ScreenshotOCR\paddlex_cache\official_models\`（Windows）或 `~/ScreenshotOCR/paddlex_cache/official_models/`（macOS）下的 PaddleX 下载缓存，以及 PaddleX 官方模型源
 
 本地离线部署示例：
 
@@ -194,7 +208,7 @@ official_models/
 
 ## 数据文件
 
-运行时文件保存在 `%LOCALAPPDATA%\ScreenshotOCR\`：
+Windows 运行时文件保存在 `%LOCALAPPDATA%\ScreenshotOCR\`，macOS 对应路径为 `~/ScreenshotOCR/`：
 
 - `config.json`：截图快捷键、模型精度、模型运行方式，例如：
 
@@ -239,6 +253,43 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Python .\.venv\Scripts\pyt
 - 打包不包含模型权重；首次运行会按需下载，离线运行请把模型放到 exe 目录下的 `official_models/`。
 - onedir 版启动时不需要把整套运行库解压到临时目录，启动速度比旧的 PyInstaller onefile 单文件版快；旧的 v0.1.0 Release 资产是单文件版。
 
+## macOS（Intel）
+
+已在 **macOS 12.7.6、Intel x86_64、Python 3.11.4** 上验证；Apple Silicon 尚未验证。
+
+与 Windows 版相比，macOS 版有以下关键差异：
+
+- 截图使用系统原生 `screencapture -i` 交互选区，不再使用 Tk 全屏遮罩；Retina 与多显示器坐标由系统处理。
+- 托盘通过 `pystray` 的 `run_detached()` 集成到 Tk 主循环。
+- 全局快捷键使用 AppKit `NSEvent` 全局/本地监听，避开 `pynput` event tap 在 Tk 进程中触发的段错误。
+- Intel Mac 上 `paddle` 运行方式不可用：PaddlePaddle 3.2.2 无 macOS x86_64 wheel，而可安装的 3.0.0 加载 PP-OCRv6 会报 PIR 属性类型错误。`auto` 会使用 `onnxruntime`。
+
+依赖和说明：
+
+- Python 3.11（需要带 Tk，例如 python.org 安装包）
+- Xcode Command Line Tools（提供 `clang`、`codesign`、`sips`）
+- 依赖见 [requirements-macos.txt](requirements-macos.txt)；Intel Mac 固定 `paddlepaddle==3.0.0`、`onnxruntime==1.19.2`
+- `onnxruntime==1.19.2` 是兼容 macOS 12 Intel 的版本；macOS 13+ 才有的较新 ONNX Runtime 不适合该验证环境
+- macOS 没有 ONNX Runtime 的 OpenVINO provider，因此 `onnxruntime-openvino` 不可用
+- 模型缓存和配置在 `~/ScreenshotOCR/`；medium ONNX 模型可使用 `~/ScreenshotOCR/paddlex_cache/official_models/PP-OCRv6_medium_det_onnx` 与 `PP-OCRv6_medium_rec_onnx`
+
+构建和安装：
+
+```bash
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r requirements-macos.txt
+bash build_macos.sh
+cp -R dist/ScreenshotOCR.app /Applications/
+open /Applications/ScreenshotOCR.app
+```
+
+- `build_macos.sh` 会编译 `packaging/macos/launcher.m`，生成 `dist/ScreenshotOCR.app`；启动器使用当前仓库的 `.venv/bin/python`，因此这个 app 不是自包含独立安装包。仓库路径会写入启动器，移动仓库后需要重新构建。
+- app 使用 ad-hoc 签名，未做 Developer ID 签名和公证。
+- 首次运行后，在“系统偏好设置 → 安全性与隐私 → 隐私”中给 **ScreenshotOCR.app** 开启“辅助功能”和“屏幕录制”，然后退出并重新打开应用。启动器是原生可执行文件，因此授权提示显示为 `ScreenshotOCR.app`，不会要求给 `bash` 授权。
+- 开启后：`Option+S` 触发系统原生截图选区，左键单击菜单栏图标可打开托盘菜单；菜单里的“设置快捷键...”支持录制，例如 `Option+F9`。
+- 如果每次修改代码后只更新仓库源码，无需重新构建 app；若重新构建/替换 `.app` 后系统重新询问权限，按上述位置重新勾选即可。
+- 如果原来安装过使用 shell 脚本启动的旧 app，系统设置里可能出现 `bash` 的“辅助功能”授权项，它不再被需要，可以关闭。
+
 ## 性能排查
 
 - 对比源码与 exe 时，先确认两边启动日志中的“运行方式”一致；识别日志里的 `OCR耗时` 只包含识别，`总耗时` 还包含写入剪贴板。
@@ -282,3 +333,9 @@ python -m pytest
 ![识别结果校验](docs/screenshots/win11-ocr-result.png)
 
 ![pytest 通过](docs/screenshots/win11-tests.png)
+
+## macOS 实机验证
+
+验证环境：macOS 12.7.6（Intel MacBook Pro 11,5）、Python 3.11.4、PaddlePaddle 3.0.0、PaddleOCR 3.8.0、ONNX Runtime 1.19.2。
+
+已实机验证：`medium`/自动运行方式加载、选项截图、系统原生选区、OCR、剪贴板、`Option+S` 全局快捷键、菜单栏托盘、设置快捷键录制（`Option+F9`）和托盘退出。测试记录见 [docs/macos-test.md](docs/macos-test.md)。

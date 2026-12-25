@@ -99,7 +99,7 @@ class ScreenshotApp:
     # ---------------- 启动/退出 ----------------
     def _on_termination_signal(self, signum, frame):
         # 只设置事件，由 Tk 主循环执行真正的退出流程；不要在信号处理器里
-        # 直接操作 Tk/AppKit。macOS 上单例接管的第二个实例会发送 SIGTERM。
+        # 直接操作 Tk/AppKit。macOS 单例接管旧实例使用 SIGKILL，不走这里。
         self.quit_trigger.set()
 
     def run(self):

@@ -76,7 +76,12 @@ def _kill_pid(pid: int):
         )
     else:
         try:
-            os.kill(pid, signal.SIGTERM)
+            # macOS 的 Python/ORT 在收到 SIGTERM 时可能在退出阶段崩溃并弹出
+            # “Python 意外退出”崩溃报告；接管旧实例直接用 SIGKILL 结束它。
+            if sys.platform == "darwin":
+                os.kill(pid, signal.SIGKILL)
+            else:
+                os.kill(pid, signal.SIGTERM)
         except OSError:
             pass
 
