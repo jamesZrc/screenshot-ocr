@@ -182,16 +182,17 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Python .\.venv\Scripts\pyt
 
 - 将整个 `dist\ScreenshotOCR` 目录复制到 `C:\work\exe-test\ScreenshotOCR`，从复制后的目录启动，不依赖仓库 `.venv` 或源码。
 - 启动后日志显示默认 `auto` 选择 `onnxruntime-openvino`，模型加载完成并进入托盘；从复制目录启动到常驻约 8 秒。
-- 在该目录中对测试文本执行 OCR：第一次 `OCR耗时=0.795 秒`，第二次 `OCR耗时=0.350 秒`；从 dist 直接启动时第一次约 `0.355 秒`。首次识别有冷缓存/杀毒扫描波动，预热后约 0.35 秒。
+- 在该目录中对测试文本执行 OCR（small 模型）：第一次 `OCR耗时=0.795 秒`，第二次 `OCR耗时=0.350 秒`；从 dist 直接启动时第一次约 `0.355 秒`。首次识别有冷缓存/杀毒扫描波动，预热后约 0.35 秒。
+- 按实际使用的 `medium` 配置复测（`auto` → `onnxruntime-openvino`）：从 dist 启动，模型加载约 4 秒；识别日志 `OCR耗时=0.538 秒`、第二次 `0.571 秒`。
 - 2026-12-25 在 Win11 上重新运行单元测试：`49 passed`。
 - 分发时必须复制整个 `dist\ScreenshotOCR` 文件夹，不能只复制 exe。
 - 历史 Release `v0.1.0` 仍是单文件 onefile 版（`309126199` 字节，SHA256 `E42084A2613D65DAFD9C9DD60149CDE459B33418707CBAE3BE7415529D55E1E1`）；该版本已完成过独立目录启动、运行方式切换、OCR、托盘退出与空模型缓存下载验证。
 
 ### 9. 源码与 exe 识别速度差异定位（2026-12-25）
 
-测试条件：Windows 11、48 个逻辑处理器、`small` 模型、`onnxruntime-openvino`；识别日志中的 `OCR耗时` 只统计 OCR，不含剪贴板写入。
+测试条件：Windows 11、48 个逻辑处理器、`onnxruntime-openvino`；识别日志中的 `OCR耗时` 只统计 OCR，不含剪贴板写入。日志和线程问题先用 `small` 模型定位，随后按实际使用配置用 `medium` 模型复测。
 
-排查中观察到的关键数据：
+先以 `small` 模型定位的日志/线程问题数据：
 
 | 场景 | 模型加载 | 首次 OCR | 第二次 OCR |
 |---|---:|---:|---:|
@@ -205,6 +206,17 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Python .\.venv\Scripts\pyt
 - `onnxruntime-openvino` / `onnxruntime-cpu` 预热后约 `0.32～0.35` 秒；`paddle` 在 `OMP_NUM_THREADS=1` 下约 `1.56` 秒。
 - `paddle` 随 `OMP_NUM_THREADS` 变化：1→1.558 秒，4→0.521 秒，8→0.411 秒，16→0.392 秒。
 - OpenVINO 随线程数变化：4→0.397 秒，8→0.345 秒，16→0.334 秒。
+
+按实际使用配置用 `medium` 模型复测（同一台 Win11、`auto` → `onnxruntime-openvino`）：
+
+| 场景 | 模型加载 | 首次 OCR | 第二次 OCR |
+|---|---:|---:|---:|
+| 源码 `.py`（medium 首次加载后） | 约 11 秒 | 1.124 秒 | 1.080 秒 |
+| 源码 `.py`（重启后） | 约 4 秒 | 0.583 秒 | — |
+| 窗口版 onedir exe（medium） | 约 4 秒 | 0.538 秒 | 0.571 秒 |
+
+- `medium` 下窗口版 exe 没有比源码慢：热态两者都在约 0.54～0.58 秒/次。
+- 源码进程在 medium 模型首次加载后的前两次识别偏慢（约 1.1 秒），重启源码进程后恢复到 0.58 秒；这是本次测试机上的冷启动波动。
 
 定位结论与修复：
 

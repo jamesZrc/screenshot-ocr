@@ -244,6 +244,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Python .\.venv\Scripts\pyt
 - 当前 `main` 默认构建为 onedir；`v0.1.0` Release 仍是最初的 onefile 单文件版，启动时需要先解压，不要用它和源码/onedir 的启动速度直接比较。
 - ONNX Runtime 日志默认 `ERROR` 级别。若手动把 `SCREENSHOT_OCR_ORT_LOG_SEVERITY` 设为 `1`，会产生大量日志并拖慢启动和首次识别。
 - OpenVINO 线程数可通过 `OCR_OV_THREADS` 指定，Paddle 线程数可通过 `OMP_NUM_THREADS` 指定；两者默认都不再被程序强制限制。
+- 2026-12-25 按实际使用配置用 `medium` 模型复测（`auto` → `onnxruntime-openvino`，热态）：源码约 0.58 秒/次，窗口版 onedir exe 约 0.54～0.57 秒/次。首次加载新模型后的第一次识别可能有 1 秒级冷启动波动，重启后恢复。
 
 ## 测试
 
