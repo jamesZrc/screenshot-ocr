@@ -5,6 +5,13 @@ import pytest
 from screenshot_ocr import ocr
 
 
+@pytest.fixture(autouse=True)
+def _paddle_platform_available(monkeypatch):
+    # 这组测试模拟 Paddle 可用时的通用引擎选择逻辑；macOS Intel 上
+    # _paddle_platform_reason() 会刻意返回不可用原因，这里不测试该平台限制。
+    monkeypatch.setattr(ocr, "_paddle_platform_reason", lambda: "")
+
+
 class _FakeResult:
     def __init__(self, texts):
         self.rec_texts = texts
