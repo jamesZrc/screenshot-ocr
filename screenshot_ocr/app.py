@@ -439,6 +439,7 @@ class ScreenshotApp:
             return
 
         try:
+            start = time.perf_counter()
             content = self.ocr.recognize(image)
             status = self.ocr.status()
             tier = status.tier if status else "?"
@@ -452,10 +453,11 @@ class ScreenshotApp:
 
             text = "\n".join(content)
             _copy_to_clipboard(text)
-
+            end = time.perf_counter()
             msg = (
                 f"[OCR] 已识别 {len(content)} 行文本并复制到剪贴板"
                 f"（模型={tier}，运行方式={runtime}）"
+                f"耗时: {end - start:.6f} 秒"
             )
             log(msg)
 

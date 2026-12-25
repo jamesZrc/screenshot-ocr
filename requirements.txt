@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 paddlepaddle==3.2.2
 paddleocr==3.8.0
 numpy>=1.24,<2.4
