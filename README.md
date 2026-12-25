@@ -305,6 +305,13 @@ python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
 
+macOS 上已使用 `requirements-macos.txt` 安装运行依赖，再单独安装 `pytest`：
+
+```bash
+.venv/bin/python -m pip install pytest
+.venv/bin/python -m pytest
+```
+
 测试覆盖：
 
 - 配置默认值、读写、非法值、旧配置字段兼容和单键快捷键拒绝
@@ -338,4 +345,4 @@ python -m pytest
 
 验证环境：macOS 12.7.6（Intel MacBook Pro 11,5）、Python 3.11.4、PaddlePaddle 3.0.0、PaddleOCR 3.8.0、ONNX Runtime 1.19.2。
 
-已实机验证：`medium`/自动运行方式加载、选项截图、系统原生选区、OCR、剪贴板、`Option+S` 全局快捷键、菜单栏托盘、设置快捷键录制（`Option+F9`）和托盘退出。测试记录见 [docs/macos-test.md](docs/macos-test.md)。
+测试结果：`49 passed`（macOS 本机）。已实机验证：`medium`/自动运行方式加载、选项截图、系统原生选区、OCR、剪贴板、`Option+S` 全局快捷键、菜单栏托盘、设置快捷键录制（`Option+F9`）和托盘退出。测试记录见 [docs/macos-test.md](docs/macos-test.md)。

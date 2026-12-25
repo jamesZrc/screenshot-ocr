@@ -13,6 +13,11 @@
 
 ## 验证结果
 
+### 单元测试与构建
+
+- 在 macOS 上执行 `.venv/bin/python -m pytest -q`：`49 passed`。
+- 执行 `build_macos.sh` 可以生成可用的 x86_64 原生 `.app` 与 icon，且 `codesign --verify` 无报错。
+
 ### OCR 引擎
 
 - `OcrService.load("medium", "auto")` 实际选择 `onnxruntime`；模型加载约 4.25 秒。
