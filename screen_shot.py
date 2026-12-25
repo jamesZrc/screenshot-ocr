@@ -14,35 +14,74 @@ os.environ.setdefault("PADDLE_PDX_MODEL_SOURCE", "bos")
 os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
-# 保持 os.add_dll_directory 返回对象引用，避免被垃圾回收后 DLL 路径失效
+# 必须保留句柄，防止 os.add_dll_directory 注册的目录被垃圾回收后失效
 _dll_handles = []
 
 
-def _init_runtime_environment():
-    # 1. 持久化缓存目录，避免 onedir exe 每次冷加载模型/缓存
+def _add_dll_dir(path: str) -> None:
+    if not path or not os.path.isdir(path):
+        return
+    try:
+        _dll_handles.append(os.add_dll_directory(path))
+    except (AttributeError, OSError):
+        pass
+
+
+def _init_runtime_environment() -> None:
+    # 1. 持久化缓存目录
     try:
         cache_root = os.path.join(
             os.environ.get("LOCALAPPDATA", os.path.dirname(sys.executable)),
             "ScreenshotOCR",
         )
-        os.makedirs(cache_root, exist_ok=True)
-        os.environ.setdefault(
-            "PADDLE_PDX_CACHE_HOME",
-            os.path.join(cache_root, "paddlex_cache"),
-        )
-        os.environ.setdefault(
-            "PADDLE_HOME",
-            os.path.join(cache_root, "paddle"),
-        )
+        paddlex_cache = os.path.join(cache_root, "paddlex_cache")
+        paddle_home = os.path.join(cache_root, "paddle")
+        openvino_cache = os.path.join(cache_root, "openvino_cache")
+
+        os.makedirs(paddlex_cache, exist_ok=True)
+        os.makedirs(paddle_home, exist_ok=True)
+        os.makedirs(openvino_cache, exist_ok=True)
+
+        os.environ["PADDLE_PDX_CACHE_HOME"] = paddlex_cache
+        os.environ["PADDLE_HOME"] = paddle_home
+        os.environ["OPENVINO_CACHE_DIR"] = openvino_cache
+
+        os.environ.setdefault("OMP_NUM_THREADS", "4")
+        os.environ.setdefault("OPENVINO_NUM_THREADS", "4")
     except OSError:
         pass
 
-    # 2. 注册 OpenVINO / ONNX Runtime DLL 搜索路径
+    # 2. 源码运行：直接定位 site-packages 里的 openvino/libs 和 onnxruntime/capi
+    try:
+        import openvino
+
+        _add_dll_dir(os.path.join(os.path.dirname(openvino.__file__), "libs"))
+    except Exception:
+        pass
+
+    try:
+        import onnxruntime
+
+        _add_dll_dir(os.path.join(os.path.dirname(onnxruntime.__file__), "capi"))
+    except Exception:
+        pass
+
+    # 3. onedir 打包运行：定位 _internal 下的 DLL 目录
     exe_dir = os.path.dirname(sys.executable)
     meipass = getattr(sys, "_MEIPASS", None)
     internal_dir = os.path.join(exe_dir, "_internal")
 
-    candidates = []
+    candidates = [
+        exe_dir,
+        internal_dir,
+        os.path.join(exe_dir, "openvino", "libs"),
+        os.path.join(exe_dir, "onnxruntime", "capi"),
+        os.path.join(internal_dir, "openvino", "libs"),
+        os.path.join(internal_dir, "onnxruntime", "capi"),
+        # collect_all 有时会把 libs 放到包目录旁，保险再多加一层
+        os.path.join(internal_dir, "openvino"),
+        os.path.join(internal_dir, "onnxruntime"),
+    ]
 
     if meipass:
         candidates.extend([
@@ -51,27 +90,10 @@ def _init_runtime_environment():
             os.path.join(meipass, "onnxruntime", "capi"),
         ])
 
-    candidates.extend([
-        exe_dir,
-        internal_dir,
-        os.path.join(internal_dir, "openvino", "libs"),
-        os.path.join(internal_dir, "onnxruntime", "capi"),
-        os.path.join(exe_dir, "openvino", "libs"),
-        os.path.join(exe_dir, "onnxruntime", "capi"),
-    ])
-
-    seen = set()
     for path in candidates:
-        if not path or path in seen:
-            continue
-        seen.add(path)
-        if os.path.isdir(path):
-            try:
-                _dll_handles.append(os.add_dll_directory(path))
-            except (AttributeError, OSError):
-                pass
+        _add_dll_dir(path)
 
-    # 3. 调用 ONNX Runtime 官方辅助函数作为补充
+    # 4. 官方辅助函数兜底（源码运行已验证有效）
     try:
         from onnxruntime.tools.add_openvino_win_libs import add_openvino_libs_to_path
 

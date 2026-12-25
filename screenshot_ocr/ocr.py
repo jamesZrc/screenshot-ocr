@@ -106,6 +106,42 @@ def _openvino_runtime_available() -> bool:
     return True
 
 
+def _openvino_cache_dir() -> str:
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    cache_dir = os.path.join(base, "ScreenshotOCR", "openvino_cache")
+    try:
+        os.makedirs(cache_dir, exist_ok=True)
+    except OSError:
+        pass
+    return cache_dir
+
+
+def _log_runtime_diagnostics(providers: list[str], engine_config: dict | None) -> None:
+    try:
+        import onnxruntime as ort
+        ort_version = getattr(ort, "__version__", "unknown")
+    except Exception:
+        ort_version = "N/A"
+
+    try:
+        import openvino
+        ov_version = getattr(openvino, "__version__", "unknown")
+    except Exception:
+        ov_version = "N/A"
+
+    log(f"ONNX Runtime 版本: {ort_version}, OpenVINO 版本: {ov_version}")
+    log(f"可用 providers: {providers}")
+    log(f"PADDLE_PDX_CACHE_HOME={os.environ.get('PADDLE_PDX_CACHE_HOME')}")
+    log(f"engine_config={engine_config}")
+
+    try:
+        import openvino
+        core = openvino.Core()
+        log(f"OpenVINO 可用设备: {core.available_devices}")
+    except Exception as exc:
+        log(f"OpenVINO 设备检测失败: {exc}")
+
+
 def _runtime_availability(runtime: str, providers: list[str], paddle_ok: bool) -> tuple[bool, str]:
     if runtime == "auto":
         if providers or paddle_ok:
@@ -155,15 +191,32 @@ def runtime_options() -> list[dict]:
 def _engine_config_for(runtime: str) -> dict | None:
     if runtime == "onnxruntime-openvino":
         device_type = os.getenv("OCR_OV_DEVICE", "AUTO")
+        cache_dir = _openvino_cache_dir()
+        openvino_options: dict = {
+            "device_type": device_type,
+            "cache_dir": cache_dir,
+        }
+
+        threads = os.getenv("OCR_OV_THREADS", "").strip()
+        if threads:
+            try:
+                thread_count = int(threads)
+                if thread_count > 0:
+                    openvino_options["num_of_threads"] = thread_count
+            except ValueError:
+                pass
+
         return {
             "providers": ["OpenVINOExecutionProvider", "CPUExecutionProvider"],
-            "provider_options": [{"device_type": device_type}, {}],
+            "provider_options": [openvino_options, {}],
         }
+
     if runtime == "onnxruntime-cpu":
         return {
             "providers": ["CPUExecutionProvider"],
             "provider_options": [{}],
         }
+
     return None
 
 
@@ -207,11 +260,17 @@ def _create_ocr_instance(tier: str, runtime: str, status_cb: StatusCallback = No
         kwargs["text_detection_model_dir"] = det_dir
         kwargs["text_recognition_model_dir"] = rec_dir
 
+    engine_config = None
     if runtime in _ONNX_RUNTIMES:
         kwargs["engine"] = "onnxruntime"
         engine_config = _engine_config_for(runtime)
         if engine_config is not None:
             kwargs["engine_config"] = engine_config
+
+    providers = available_onnx_providers()
+    _log_runtime_diagnostics(providers, engine_config)
+    if not det_dir or not rec_dir:
+        log("当前将使用 PaddleX 缓存/官方模型加载，请确认 exe 与源码环境模型路径一致。")
 
     instance = PaddleOCR(**kwargs)
     _report(status_cb, f"OCR 模型加载完成（{tier} / {runtime}）。")
