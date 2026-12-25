@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import ctypes
 import os
+import subprocess
+import sys
+import tempfile
 import time
 
 from .logger import log
@@ -174,3 +177,45 @@ def grab_screen_region(x1, y1, x2, y2):
         return full.crop(rel_box)
     except TypeError:
         return ImageGrab.grab(bbox=(x1, y1, x2, y2))
+
+
+def capture_screen_macos():
+    """调用 macOS 原生交互式截图，返回 PIL Image；用户取消时返回 None。"""
+    if sys.platform != "darwin":
+        raise RuntimeError("capture_screen_macos 仅支持 macOS")
+
+    from PIL import Image
+
+    fd, path = tempfile.mkstemp(prefix="screenshotocr-", suffix=".png")
+    os.close(fd)
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+    try:
+        proc = subprocess.run(
+            ["/usr/sbin/screencapture", "-i", "-x", "-t", "png", path],
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        if not os.path.exists(path) or os.path.getsize(path) == 0:
+            if proc.returncode != 0 or proc.stderr.strip():
+                log(f"macOS 截图未完成（退出码 {proc.returncode}）: {proc.stderr.strip()}")
+            return None
+
+        image = Image.open(path)
+        image.load()
+        return image.copy()
+    except subprocess.TimeoutExpired:
+        log("macOS 截图超时")
+        return None
+    except OSError as exc:
+        log(f"macOS 截图执行失败: {exc}")
+        return None
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass

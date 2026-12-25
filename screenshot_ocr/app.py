@@ -18,7 +18,11 @@ from .config import VALID_RUNTIMES, VALID_TIERS, load_config, save_config
 from .hotkeys import format_hotkey_display
 from .logger import log
 from .ocr import OcrService, runtime_options
-from .screen import enable_dpi_awareness, get_system_scale
+from .screen import (
+    capture_screen_macos,
+    enable_dpi_awareness,
+    get_system_scale,
+)
 from .singleton import ensure_single_instance
 from .ui.overlay import ScreenshotOverlay
 from .ui.settings_window import SettingsWindow
@@ -77,6 +81,9 @@ class ScreenshotApp:
         self._model_lock = threading.Lock()
         self._model_request: tuple[str, str] | None = None
         self._model_worker_running = False
+
+        self._macos_capture_busy = threading.Event()
+        self._tray_refresh_pending = False
 
     def _report_tk_exception(self, exc, val, tb):
         text = "".join(traceback.format_exception(exc, val, tb))
@@ -394,6 +401,15 @@ class ScreenshotApp:
             self._refresh_tray_menu()
 
     def _refresh_tray_menu(self):
+        if self.tray_icon is None:
+            return
+        if threading.current_thread() is threading.main_thread():
+            self._apply_tray_menu_refresh()
+        else:
+            # macOS 的 NSMenu 必须在主线程更新；交给 _poll_runtime 处理。
+            self._tray_refresh_pending = True
+
+    def _apply_tray_menu_refresh(self):
         try:
             if self.tray_icon is not None:
                 self.tray_icon.update_menu()
@@ -409,6 +425,10 @@ class ScreenshotApp:
 
     # ---------------- 截图/OCR ----------------
     def _open_screenshot_overlay(self):
+        if sys.platform == "darwin":
+            self._open_macos_capture()
+            return
+
         if self.overlay is not None:
             try:
                 if self.overlay.winfo_exists():
@@ -421,6 +441,26 @@ class ScreenshotApp:
             on_captured=self._on_image_captured,
             on_closed=self._on_overlay_closed,
         )
+
+    def _open_macos_capture(self):
+        if self._macos_capture_busy.is_set():
+            return
+        self._macos_capture_busy.set()
+        threading.Thread(
+            target=self._macos_capture_worker,
+            daemon=True,
+        ).start()
+
+    def _macos_capture_worker(self):
+        try:
+            image = capture_screen_macos()
+            if image is not None and not self._closing:
+                self._on_image_captured(image)
+        except Exception as err:
+            log(f"macOS 截图失败: {err}")
+            self._notify(f"截图失败：{err}")
+        finally:
+            self._macos_capture_busy.clear()
 
     def _on_overlay_closed(self):
         self.overlay = None
@@ -493,6 +533,10 @@ class ScreenshotApp:
         if self.capture_trigger.is_set():
             self.capture_trigger.clear()
             self._open_screenshot_overlay()
+
+        if self._tray_refresh_pending:
+            self._tray_refresh_pending = False
+            self._apply_tray_menu_refresh()
 
         self.root.after(50, self._poll_runtime)
 

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import platform
+import sys
 import threading
 from dataclasses import dataclass
 from typing import Callable
@@ -91,6 +93,15 @@ def _paddle_available() -> bool:
     return PaddleOCR is not None
 
 
+def _paddle_platform_reason() -> str:
+    """返回当前平台不能使用 Paddle 运行时的原因。"""
+    if sys.platform == "darwin" and platform.machine().lower() in {"x86_64", "i386"}:
+        # PaddlePaddle 3.2.2 没有 macOS Intel wheel；可安装的 3.0.0 加载
+        # PP-OCRv6 模型会报 PIR 属性类型错误。ONNX Runtime 路径已验证可用。
+        return "macOS Intel 上 PaddlePaddle 3.0 与 PP-OCRv6 不兼容，请使用 onnxruntime"
+    return ""
+
+
 def _openvino_runtime_available() -> bool:
     """检查并导入 OpenVINO Runtime。
 
@@ -149,7 +160,7 @@ def _log_runtime_diagnostics(providers: list[str], engine_config: dict | None) -
 
 def _runtime_availability(runtime: str, providers: list[str], paddle_ok: bool) -> tuple[bool, str]:
     if runtime == "auto":
-        if providers or paddle_ok:
+        if providers or (paddle_ok and not _paddle_platform_reason()):
             return True, ""
         return False, "没有可用的 OCR 引擎"
 
@@ -175,6 +186,9 @@ def _runtime_availability(runtime: str, providers: list[str], paddle_ok: bool) -
         return False, "缺少 CPUExecutionProvider"
 
     if runtime == "paddle":
+        platform_reason = _paddle_platform_reason()
+        if platform_reason:
+            return False, platform_reason
         if paddle_ok:
             return True, ""
         return False, "PaddleOCR 不可用"

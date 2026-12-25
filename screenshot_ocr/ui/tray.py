@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 
 from PIL import Image, ImageDraw
@@ -154,6 +155,16 @@ def start_tray_icon(
         "截图文字识别",
         menu,
     )
+
+    if sys.platform == "darwin":
+        try:
+            # macOS 的 NSStatusItem 必须由主线程持有；Tk 的 mainloop
+            # 负责处理 AppKit 事件，因此这里不能像 Windows 一样丢到后台线程。
+            icon.run_detached()
+            log("系统托盘图标已启动。")
+        except Exception as e:
+            log(f"托盘图标启动异常: {e}")
+        return icon
 
     def run_icon():
         try:

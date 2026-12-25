@@ -8,6 +8,16 @@ if sys.stdout is None:
 if sys.stderr is None:
     sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
+if sys.platform == "darwin":
+    try:
+        import certifi
+
+        _ca_bundle = certifi.where()
+        os.environ.setdefault("SSL_CERT_FILE", _ca_bundle)
+        os.environ.setdefault("REQUESTS_CA_BUNDLE", _ca_bundle)
+    except Exception:
+        pass
+
 os.environ.setdefault("GLOG_minloglevel", "3")
 os.environ.setdefault("GLOG_logtostderr", "0")
 os.environ.setdefault("FLAGS_logtostderr", "0")
@@ -39,7 +49,7 @@ def _diag(msg: str) -> None:
 
 
 def _add_dll_dir(path: str) -> None:
-    if not path or not os.path.isdir(path):
+    if os.name != "nt" or not path or not os.path.isdir(path):
         return
     try:
         norm = os.path.normcase(os.path.abspath(path))
@@ -124,6 +134,9 @@ def _init_runtime_environment() -> None:
         _diag(f"[INIT] OPENVINO_CACHE_DIR={openvino_cache}")
     except OSError as exc:
         _diag(f"[INIT] cache dir setup failed: {exc!r}")
+
+    if os.name != "nt":
+        return
 
     dll_dirs = _runtime_dll_dirs()
     openvino_libs = None
