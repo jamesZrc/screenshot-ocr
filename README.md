@@ -6,9 +6,11 @@
 
 ## 下载
 
-Windows 10/11 x64 单文件版（v0.1.0）：
+Windows 10/11 x64（当前 GitHub Release `v0.1.0` 是最初的 onefile 单文件版）：
 
 **[ScreenshotOCR.exe](https://github.com/jamesZrc/screenshot-ocr/releases/latest/download/ScreenshotOCR.exe)**
+
+> 当前 `main` 分支已改为 onedir 构建（见下方“构建 Windows exe”），尚未发布新的 Release。使用最新代码请自行构建或等待更新发布。
 
 - 已内置 Python 3.12、PaddleOCR / PaddlePaddle、ONNX Runtime（含 OpenVINO 与 CPU provider）及 OpenVINO Runtime，不需要单独安装 Python。
 - 模型权重不打包在 exe 中；首次使用会按需从 PaddleX 模型源下载。离线部署时，把 `official_models/` 放到 exe 同目录。
@@ -165,13 +167,15 @@ python -m pip install -r requirements.txt
 - 切换模型时先构建新实例，加载成功后才替换旧实例；加载失败不会影响当前截图识别。
 - 本地模型目录会按运行方式匹配格式：Paddle 格式目录只交给 `paddle`，ONNX 格式目录只交给 ONNX Runtime，避免把 Paddle 格式目录传给 `onnxruntime` 引擎。
 - 兼容历史环境变量：`OCR_USE_ONNX_OPENVINO=0` 时 `auto` 直接使用 `paddle`；`OCR_OV_DEVICE` 可设置 OpenVINO 的 `device_type`，默认 `AUTO`。
+- 线程：不强制 `OMP_NUM_THREADS=1`；可用 `OMP_NUM_THREADS` 控制 Paddle 线程数，用 `OCR_OV_THREADS` 控制 OpenVINO 线程数。未设置时由对应引擎自行决定。
+- 日志：ONNX Runtime 默认使用 `ERROR` 级别（`SCREENSHOT_OCR_ORT_LOG_SEVERITY=3`）。排障时可把该变量设为 `1`，但会显著增加日志量，并明显拖慢模型加载与首次识别，日常使用不要开启。
 
 ## 模型目录
 
 程序按以下顺序查找本地模型；找不到时交给 PaddleX 使用缓存/官方模型：
 
 1. 项目根目录下的 `official_models/`（打包运行时也支持 `_MEIPASS` 和 exe 同级目录）
-2. PaddleX 默认缓存模型目录 / 官方模型源
+2. `%LOCALAPPDATA%\ScreenshotOCR\paddlex_cache\official_models\`（程序首次运行时的下载缓存） / PaddleX 官方模型源
 
 本地离线部署示例：
 
@@ -203,27 +207,43 @@ official_models/
 
 - `app.log`：运行日志
 - `instance.pid`：单实例 PID 信息
+- `paddlex_cache/`：PaddleX 模型缓存（下载的 `official_models`）
+- `paddle/`：Paddle 缓存
+- `openvino_cache/`：OpenVINO 缓存目录
+- `openvino_diag.log`：打包/运行时 DLL 与 provider 诊断日志
 
 ## 构建 Windows exe
 
 PyInstaller 需要在 Windows 上构建，不支持从 Linux 交叉编译 Windows exe。
 
 ```powershell
+py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements-build.txt
-powershell -ExecutionPolicy Bypass -File .\build.ps1
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -Python .\.venv\Scripts\python.exe
 ```
 
-- 产物：`dist\ScreenshotOCR.exe`（单文件，体积数百 MB）。
-- `requirements-build.txt` 额外安装 `onnxruntime-openvino`、`openvino` 和 `pyinstaller`，因此发布版 exe 内置全部运行方式。
+- `build.ps1` 通过 `-Python` 指定构建用的解释器；不传时默认使用 `D:\program\python311\python.exe`，请按自己的环境传入。
+- 产物是 onedir 目录：`dist\ScreenshotOCR\ScreenshotOCR.exe`。**分发时必须复制整个 `dist\ScreenshotOCR` 文件夹**，不能只复制 exe。
+- 构建结束会打印启动程序路径、exe 大小、目录总大小和 SHA-256。
+- `requirements-build.txt` 额外安装 `onnxruntime-openvino`、`openvino` 和 `pyinstaller`，因此发布版内置全部运行方式。
 - 调试时可加 `-Console` 生成带控制台的版本：
 
   ```powershell
-  powershell -ExecutionPolicy Bypass -File .\build.ps1 -Console
+  powershell -ExecutionPolicy Bypass -File .\build.ps1 -Console -Python .\.venv\Scripts\python.exe
   ```
 
-- 构建配置在 `packaging/ScreenshotOCR.spec`：会收集 PaddleX 动态加载的模块/配置及 PaddleX 运行时检查所需的包元数据，并收集 OpenVINO 运行时 DLL。
-- 打包不包含模型权重；首次运行会按需下载，离线运行请把模型放到 exe 同目录的 `official_models/`。
-- 单文件版每次启动会先解压到临时目录，启动耗时明显长于源码/分目录版本；这是 PyInstaller onefile 的固有行为。
+  注意：`-Console` 也会写入同一个 `dist\ScreenshotOCR` 目录，会覆盖无控制台版；需要保留两个版本时请先备份。
+
+- 构建配置在 `packaging/ScreenshotOCR.spec`：收集 PaddleX 动态加载的模块/配置及 PaddleX 运行时检查所需的包元数据，并收集 OpenVINO 运行时 DLL。
+- 打包不包含模型权重；首次运行会按需下载，离线运行请把模型放到 exe 目录下的 `official_models/`。
+- onedir 版启动时不需要把整套运行库解压到临时目录，启动速度比旧的 PyInstaller onefile 单文件版快；旧的 v0.1.0 Release 资产是单文件版。
+
+## 性能排查
+
+- 对比源码与 exe 时，先确认两边启动日志中的“运行方式”一致；识别日志里的 `OCR耗时` 只包含识别，`总耗时` 还包含写入剪贴板。
+- 当前 `main` 默认构建为 onedir；`v0.1.0` Release 仍是最初的 onefile 单文件版，启动时需要先解压，不要用它和源码/onedir 的启动速度直接比较。
+- ONNX Runtime 日志默认 `ERROR` 级别。若手动把 `SCREENSHOT_OCR_ORT_LOG_SEVERITY` 设为 `1`，会产生大量日志并拖慢启动和首次识别。
+- OpenVINO 线程数可通过 `OCR_OV_THREADS` 指定，Paddle 线程数可通过 `OMP_NUM_THREADS` 指定；两者默认都不再被程序强制限制。
 
 ## 测试
 

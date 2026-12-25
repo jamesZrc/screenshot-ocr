@@ -15,8 +15,8 @@ os.environ.setdefault("PADDLE_PDX_MODEL_SOURCE", "bos")
 os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
-# 避免 Paddle 的 OpenMP 线程与 ONNX Runtime / OpenVINO 线程争用
-os.environ.setdefault("OMP_NUM_THREADS", "1")
+# 不再强制 OMP_NUM_THREADS=1：强制单线程会显著拖慢 Paddle 引擎的回退路径。
+# 如确实需要限制 Paddle 线程，可在启动前自行设置 OMP_NUM_THREADS。
 
 _dll_handles = []
 _added_dll_dirs = set()
@@ -159,16 +159,19 @@ def _build_openvino_options() -> dict:
     cache_dir = os.environ.get("OPENVINO_CACHE_DIR")
     device_type = os.environ.get("OCR_OV_DEVICE", "CPU")
 
-    threads_env = os.environ.get("OCR_OV_THREADS", "4").strip()
-    try:
-        num_threads = int(threads_env)
-    except ValueError:
-        num_threads = 4
+    opts: dict = {"device_type": device_type}
 
-    opts: dict = {
-        "device_type": device_type,
-        "num_of_threads": num_threads,
-    }
+    # 仅在显式配置时限制 OpenVINO 线程数；默认交回 OpenVINO 自己选择，
+    # 避免在核数较多的机器上被固定为 4 线程。
+    threads_env = os.environ.get("OCR_OV_THREADS", "").strip()
+    if threads_env:
+        try:
+            num_threads = int(threads_env)
+            if num_threads > 0:
+                opts["num_of_threads"] = num_threads
+        except ValueError:
+            pass
+
     if cache_dir:
         opts["cache_dir"] = cache_dir
     return opts
@@ -245,7 +248,11 @@ def _install_ort_diagnostics() -> None:
     _diag(f"[ORT-DIAG] available providers={ort.get_available_providers()}")
 
     try:
-        ort.set_default_logger_severity(1)
+        try:
+            severity = int(os.environ.get("SCREENSHOT_OCR_ORT_LOG_SEVERITY", "3"))
+        except ValueError:
+            severity = 3
+        ort.set_default_logger_severity(max(0, min(4, severity)))
     except Exception:
         pass
 

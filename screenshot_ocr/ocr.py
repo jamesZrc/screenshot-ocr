@@ -132,6 +132,11 @@ def _log_runtime_diagnostics(providers: list[str], engine_config: dict | None) -
     log(f"ONNX Runtime 版本: {ort_version}, OpenVINO 版本: {ov_version}")
     log(f"可用 providers: {providers}")
     log(f"PADDLE_PDX_CACHE_HOME={os.environ.get('PADDLE_PDX_CACHE_HOME')}")
+    log(
+        "OMP_NUM_THREADS="
+        f"{os.environ.get('OMP_NUM_THREADS')!r}, "
+        f"OCR_OV_THREADS={os.environ.get('OCR_OV_THREADS')!r}"
+    )
     log(f"engine_config={engine_config}")
 
     try:
